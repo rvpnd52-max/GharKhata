@@ -12,10 +12,13 @@
         "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP", "AED"] },
         "language": { "type": "string", "enum": ["en", "hi"] },
         "activeHouseholdId": { "type": "string", "maxLength": 128 },
+        "plan": { "type": "string", "enum": ["trial", "active", "expired", "canceled"] },
+        "trialEndsAt": { "type": "string", "format": "date-time" },
+        "subscriptionId": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "displayName", "currency", "language", "createdAt", "updatedAt"]
+      "required": ["uid", "displayName", "currency", "language", "plan", "trialEndsAt", "createdAt", "updatedAt"]
     },
     "HouseholdRef": {
       "title": "HouseholdRef",

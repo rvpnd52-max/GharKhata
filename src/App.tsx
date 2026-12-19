@@ -49,6 +49,7 @@ import {
   ensureUserProfile,
   joinHouseholdByCode,
   markBillPaidAndLog,
+  markTrialExpired,
   saveMusterSheet,
   seedStarterHouseholdData,
   toggleBillStatus,
@@ -61,9 +62,12 @@ import {
   AppView,
   AttendanceCode,
   BillItem,
+  BillingState,
   BudgetItem,
   CurrencyCode,
   DomesticStaff,
+  exportHouseholdJson,
+  exportTransactionsCsv,
   getCurrentMonthKey,
   getTodayStr,
   GoalTheme,
@@ -87,6 +91,10 @@ import { StaffMusterView } from './components/StaffMusterView';
 import { BillsWarrantiesView } from './components/BillsWarrantiesView';
 import { FamilyView } from './components/FamilyView';
 import { TransactionModal } from './components/TransactionModal';
+import { IOSInstallHintBanner, PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { TrialExpiryBanner, TrialStatusBadge } from './components/BillingBanner';
+import { UpgradeModal } from './components/UpgradeModal';
 
 const NAV_ITEMS: { id: AppView; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'overview', icon: LayoutDashboard },
@@ -137,6 +145,12 @@ export default function App() {
 
   const [seeding, setSeeding] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [billing, setBilling] = useState<BillingState>({
+    plan: 'trial',
+    trialEndsAtMs: Date.now() + 30 * 24 * 60 * 60 * 1000,
+    subscriptionId: '',
+  });
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
 
   // Onboarding state when a user has 0 homes yet
   const [setupHomeName, setSetupHomeName] = useState('Main Home');
@@ -183,6 +197,10 @@ export default function App() {
         if (cancelled) return;
         setCurrency(prefs.currency);
         setLanguage(prefs.language);
+        setBilling(prefs.billing);
+        if (prefs.billing.plan === 'trial' && Date.now() >= prefs.billing.trialEndsAtMs) {
+          markTrialExpired(user.uid);
+        }
 
         const refsPath = `users/${user.uid}/householdRefs`;
         const snap = await getDocs(query(collection(db, refsPath), limit(20)));
@@ -769,7 +787,9 @@ export default function App() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <TrialStatusBadge billing={billing} onClick={() => setUpgradeModalOpen(true)} />
+            <PWAInstallButton />
             <button
               type="button"
               onClick={() => openNewTxModal(true)}
@@ -790,6 +810,28 @@ export default function App() {
         </header>
 
         <main className="flex-1 w-full max-w-[1220px] mx-auto px-4 md:px-8 py-8 pb-24 lg:pb-12">
+          <IOSInstallHintBanner />
+          <TrialExpiryBanner
+            billing={billing}
+            onUpgrade={() => setUpgradeModalOpen(true)}
+            onExportCsv={() => {
+              exportTransactionsCsv(transactions, household.name);
+              showToast('Ledger exported as CSV');
+            }}
+            onExportJson={() => {
+              exportHouseholdJson({
+                householdName: household.name,
+                currency,
+                monthlyBudget: household.monthlyBudget,
+                transactions,
+                budgets,
+                goals,
+                bills,
+                staff,
+              });
+              showToast('Full backup exported as JSON');
+            }}
+          />
           {view === 'overview' && (
             <OverviewView
               monthKey={monthKey}
@@ -1043,6 +1085,31 @@ export default function App() {
         autoStartVoice={txAutoVoice}
       />
 
+      {/* Subscription Upgrade & Pricing Modal */}
+      <UpgradeModal
+        open={upgradeModalOpen}
+        onClose={() => setUpgradeModalOpen(false)}
+        billing={billing}
+        uid={user.uid}
+        onExportCsv={() => {
+          exportTransactionsCsv(transactions, household.name);
+          showToast('Ledger exported as CSV');
+        }}
+        onExportJson={() => {
+          exportHouseholdJson({
+            householdName: household.name,
+            currency,
+            monthlyBudget: household.monthlyBudget,
+            transactions,
+            budgets,
+            goals,
+            bills,
+            staff,
+          });
+          showToast('Full backup exported as JSON');
+        }}
+      />
+
       {/* Floating "+ Add Expense" quick action button */}
       <button
         type="button"
@@ -1062,6 +1129,8 @@ export default function App() {
           {toast}
         </div>
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }

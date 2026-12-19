@@ -57,8 +57,8 @@ service cloud.firestore {
     // Entity Validation Blueprints (Anti-Update-Gap)
     // ------------------------------------------------------------------
     function isValidUserProfile(data, uid) {
-      return data.keys().hasAll(['uid', 'displayName', 'currency', 'language', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'currency', 'language', 'activeHouseholdId', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['uid', 'displayName', 'currency', 'language', 'plan', 'trialEndsAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'currency', 'language', 'activeHouseholdId', 'plan', 'trialEndsAt', 'subscriptionId', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid == uid && data.uid.size() <= 128
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && (!('email' in data) || (data.email is string && data.email.size() <= 120))
@@ -66,6 +66,9 @@ service cloud.firestore {
         && isValidCurrency(data.currency)
         && data.language in ['en', 'hi']
         && (!('activeHouseholdId' in data) || (data.activeHouseholdId is string && data.activeHouseholdId.size() <= 128))
+        && data.plan in ['trial', 'active', 'expired', 'canceled']
+        && data.trialEndsAt is timestamp
+        && (!('subscriptionId' in data) || (data.subscriptionId is string && data.subscriptionId.size() <= 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -200,13 +203,44 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
         && isValidUserProfile(incoming(), userId)
+        && incoming().plan == 'trial'
+        && incoming().trialEndsAt > request.time
+        && incoming().trialEndsAt <= request.time + duration.value(31, 'd')
+        && (!('subscriptionId' in incoming()) || incoming().subscriptionId == '')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidUserProfile(incoming(), userId)
         && isVerified() && isValidId(userId) && request.auth.uid == userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'currency', 'language', 'activeHouseholdId', 'updatedAt']);
+        && (
+          // Standard profile & UI preference updates (billing fields immutable)
+          (
+            ('plan' in existing())
+            && incoming().plan == existing().plan
+            && incoming().trialEndsAt == existing().trialEndsAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'currency', 'language', 'activeHouseholdId', 'updatedAt'])
+          )
+          // One-time 30-day free trial initialization for legacy profiles lacking billing fields
+          || (
+            !('plan' in existing())
+            && !('trialEndsAt' in existing())
+            && incoming().plan == 'trial'
+            && incoming().trialEndsAt > request.time
+            && incoming().trialEndsAt <= request.time + duration.value(31, 'd')
+            && (!('subscriptionId' in incoming()) || incoming().subscriptionId == '')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'trialEndsAt', 'subscriptionId', 'updatedAt'])
+          )
+          // Allow client to mark an elapsed trial as expired (never self-upgrade to active)
+          || (
+            ('plan' in existing())
+            && existing().plan == 'trial'
+            && request.time >= existing().trialEndsAt
+            && incoming().plan == 'expired'
+            && incoming().trialEndsAt == existing().trialEndsAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'updatedAt'])
+          )
+        );
       allow delete: if false;
 
       match /householdRefs/{householdId} {

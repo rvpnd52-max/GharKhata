@@ -5,6 +5,14 @@ export type PaymentMode = 'UPI' | 'Cash' | 'Card' | 'Bank' | 'Other';
 export type GoalTheme = 'travel' | 'home' | 'emergency' | 'education' | 'festival';
 export type AttendanceCode = 'P' | 'A' | 'H' | 'E';
 
+export type SubscriptionPlan = 'trial' | 'active' | 'expired' | 'canceled';
+
+export interface BillingState {
+  plan: SubscriptionPlan;
+  trialEndsAtMs: number;
+  subscriptionId: string;
+}
+
 export interface UserProfile {
   uid: string;
   displayName: string;
@@ -13,6 +21,9 @@ export interface UserProfile {
   currency: CurrencyCode;
   language: LanguageCode;
   activeHouseholdId?: string;
+  plan: SubscriptionPlan;
+  trialEndsAtMs: number;
+  subscriptionId?: string;
 }
 
 export interface HouseholdRef {
@@ -344,6 +355,43 @@ export function exportTransactionsCsv(list: TransactionItem[], name: string): vo
   const url = URL.createObjectURL(blob);
   link.href = url;
   link.download = `${slugifyId(name)}_ledger.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export function getTrialDaysLeft(trialEndsAtMs: number, nowMs = Date.now()): number {
+  if (!Number.isFinite(trialEndsAtMs) || trialEndsAtMs <= nowMs) return 0;
+  return Math.max(0, Math.ceil((trialEndsAtMs - nowMs) / (1000 * 60 * 60 * 24)));
+}
+
+export function isBillingExpired(billing: BillingState, nowMs = Date.now()): boolean {
+  if (billing.plan === 'active') return false;
+  if (billing.plan === 'expired' || billing.plan === 'canceled') return true;
+  return nowMs >= billing.trialEndsAtMs;
+}
+
+export function exportHouseholdJson(payload: {
+  householdName: string;
+  currency: CurrencyCode;
+  monthlyBudget: number;
+  transactions: TransactionItem[];
+  budgets: BudgetItem[];
+  goals: SavingsGoal[];
+  bills: BillItem[];
+  staff: DomesticStaff[];
+}): void {
+  const data = {
+    exportedAt: new Date().toISOString(),
+    app: 'GharKhata',
+    ...payload,
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8;' });
+  const link = document.createElement('a');
+  const url = URL.createObjectURL(blob);
+  link.href = url;
+  link.download = `${slugifyId(payload.householdName)}_ledger.json`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

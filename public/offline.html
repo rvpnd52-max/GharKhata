@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GharKhata — Offline</title>
+    <meta name="theme-color" content="#0F766E" />
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #F8FAF8;
+        color: #0F172A;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      .card {
+        max-width: 400px;
+        width: 100%;
+        background: #FFFFFF;
+        border: 1px solid #E4EBE7;
+        border-radius: 20px;
+        padding: 32px;
+        text-align: center;
+        box-shadow: 0 8px 24px -12px rgba(15, 118, 110, 0.14);
+      }
+      .badge {
+        display: inline-block;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: #E6F4F2;
+        color: #0F766E;
+        font-size: 12px;
+        font-weight: 600;
+        margin-bottom: 16px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 22px;
+      }
+      p {
+        margin: 0 0 24px;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #475569;
+      }
+      button {
+        background: #0F766E;
+        color: #FFFFFF;
+        border: none;
+        border-radius: 12px;
+        padding: 12px 24px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="badge">GharKhata · Offline</div>
+      <h1>You are currently offline</h1>
+      <p>Check your internet connection and retry. Cached pages and synced records will load as soon as you reconnect.</p>
+      <button onclick="window.location.reload()">Try Again</button>
+    </div>
+  </body>
+</html>

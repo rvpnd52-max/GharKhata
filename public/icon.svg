@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#0F766E"/>
+  <!-- Minimalist house outline representing family home -->
+  <path d="M128 242L256 134L384 242V362C384 378.569 370.569 392 354 392H158C141.431 392 128 378.569 128 362V242Z" stroke="#FFFFFF" stroke-width="26" stroke-linejoin="round"/>
+  <!-- Clean geometric ₹ symbol centered inside house -->
+  <path d="M214 238H298M214 268H298M244 238C268 238 278 249 278 266C278 286 264 298 234 298H220L278 352" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

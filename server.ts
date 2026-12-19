@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { GoogleGenAI } from '@google/genai';
+import crypto from 'crypto';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -37,8 +38,32 @@ const ai = new GoogleGenAI({
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
 });
 
+interface RawBodyRequest extends Request {
+  rawBody?: Buffer;
+}
+
+const PLAN_CATALOG = {
+  monthly_pro: {
+    id: 'monthly_pro',
+    name: 'GharKhata Pro (Monthly)',
+    amountInr: 149,
+    currency: 'INR',
+    interval: 'month',
+    trialDays: 30,
+  },
+} as const;
+
 const app = express();
-app.use(express.json({ limit: '512kb' }));
+app.use(
+  express.json({
+    limit: '512kb',
+    verify: (req, _res, buf) => {
+      if ((req as Request).originalUrl?.startsWith('/api/billing/webhook')) {
+        (req as RawBodyRequest).rawBody = Buffer.from(buf);
+      }
+    },
+  })
+);
 
 app.post('/api/ai/analyze', async (req: Request, res: Response) => {
   try {
@@ -143,11 +168,119 @@ app.post('/api/ai/analyze', async (req: Request, res: Response) => {
   }
 });
 
+// Server-side checkout session creator placeholder (never exposes secrets to client)
+app.post('/api/billing/create-checkout', async (req: Request, res: Response) => {
+  try {
+    const body = req.body ?? {};
+    const requestedPlanId = typeof body.planId === 'string' ? body.planId.trim() : 'monthly_pro';
+    const uid = typeof body.uid === 'string' ? body.uid.trim() : '';
+
+    if (requestedPlanId !== 'monthly_pro') {
+      res.status(400).json({ error: 'Unsupported subscription plan selected.' });
+      return;
+    }
+    if (!uid || !/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
+      res.status(401).json({ error: 'Please sign in before starting a subscription.' });
+      return;
+    }
+
+    // Price and trial duration are strictly server-defined (never trust client amounts)
+    const plan = PLAN_CATALOG.monthly_pro;
+    const providerKey = process.env.PAYMENT_PROVIDER_SECRET_KEY;
+
+    if (!providerKey || providerKey === 'MY_PAYMENT_PROVIDER_SECRET_KEY') {
+      res.json({
+        mode: 'placeholder',
+        configured: false,
+        checkoutUrl: null,
+        plan,
+        message:
+          'Checkout endpoint is ready. Add PAYMENT_PROVIDER_SECRET_KEY and PAYMENT_WEBHOOK_SECRET in Settings > Secrets to connect your Razorpay or Stripe subscription flow.',
+      });
+      return;
+    }
+
+    // Wire your payment provider SDK here using `providerKey` (e.g., Razorpay Subscriptions or Stripe Checkout)
+    // and attach `metadata: { uid, planId: plan.id }` so the webhook can activate `plan: "active"`.
+    res.status(501).json({
+      mode: 'ready',
+      configured: true,
+      plan,
+      error: 'Payment gateway secret is present. Connect your provider SDK inside POST /api/billing/create-checkout.',
+    });
+  } catch (err) {
+    console.error('Billing checkout error:', err);
+    res.status(500).json({ error: 'Could not prepare checkout session. Please try again.' });
+  }
+});
+
+// Server-to-server webhook placeholder with HMAC-SHA256 signature verification
+app.post('/api/billing/webhook', (req: RawBodyRequest, res: Response) => {
+  try {
+    const webhookSecret = process.env.PAYMENT_WEBHOOK_SECRET;
+    if (!webhookSecret || webhookSecret === 'MY_PAYMENT_WEBHOOK_SECRET') {
+      res.status(503).json({
+        error: 'Webhook secret not configured. Set PAYMENT_WEBHOOK_SECRET in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const signatureHeader =
+      (typeof req.headers['x-webhook-signature'] === 'string' && req.headers['x-webhook-signature']) ||
+      (typeof req.headers['x-razorpay-signature'] === 'string' && req.headers['x-razorpay-signature']) ||
+      '';
+
+    if (!signatureHeader || !req.rawBody) {
+      res.status(401).json({ error: 'Missing webhook signature or payload.' });
+      return;
+    }
+
+    const expectedSig = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(req.rawBody)
+      .digest('hex');
+
+    const providedBuf = Buffer.from(signatureHeader, 'utf8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      res.status(401).json({ error: 'Invalid webhook signature.' });
+      return;
+    }
+
+    const payload = req.body ?? {};
+    const eventType = typeof payload.event === 'string' ? payload.event : 'unknown';
+    const subscriptionId =
+      typeof payload.subscriptionId === 'string' ? payload.subscriptionId.slice(0, 120) : '';
+
+    // Map verified provider events -> Firestore plan state ('active' | 'canceled' | 'expired')
+    // inside your trusted backend using a service account with appropriate IAM permissions.
+    const nextPlanMap: Record<string, 'active' | 'canceled' | 'expired'> = {
+      'subscription.activated': 'active',
+      'subscription.charged': 'active',
+      'subscription.cancelled': 'canceled',
+      'subscription.halted': 'expired',
+    };
+
+    res.json({
+      received: true,
+      event: eventType,
+      subscriptionId,
+      mappedPlan: nextPlanMap[eventType] ?? null,
+    });
+  } catch (err) {
+    console.error('Billing webhook error:', err);
+    res.status(400).json({ error: 'Invalid webhook request.' });
+  }
+});
+
 async function startServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

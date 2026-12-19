@@ -6,6 +6,7 @@ import {
   getDoc,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
@@ -13,6 +14,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AttendanceCode,
   BillItem,
+  BillingState,
   CurrencyCode,
   DomesticStaff,
   generateInviteCode,
@@ -22,6 +24,7 @@ import {
   LanguageCode,
   PaymentMode,
   slugifyId,
+  SubscriptionPlan,
   TransactionType,
 } from '../types';
 import { DEMO_EXPENSES, DEMO_META } from '../data/demoLedger';
@@ -31,23 +34,51 @@ function makeDocId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${rand}`;
 }
 
+const TRIAL_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 export async function ensureUserProfile(user: User): Promise<{
   currency: CurrencyCode;
   language: LanguageCode;
   activeHouseholdId?: string;
+  billing: BillingState;
 }> {
   const ref = doc(db, 'users', user.uid);
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
       const data = snap.data();
+      let plan = data.plan as SubscriptionPlan | undefined;
+      let trialEndsAtTs = data.trialEndsAt as Timestamp | undefined;
+      const subscriptionId = typeof data.subscriptionId === 'string' ? data.subscriptionId : '';
+
+      // One-time backfill for existing accounts created before billing state was added
+      if (!plan || !trialEndsAtTs || typeof trialEndsAtTs.toMillis !== 'function') {
+        const nextTrialEndsAtMs = Date.now() + TRIAL_DAYS * DAY_MS;
+        trialEndsAtTs = Timestamp.fromMillis(nextTrialEndsAtMs);
+        plan = 'trial';
+        await updateDoc(ref, {
+          plan,
+          trialEndsAt: trialEndsAtTs,
+          subscriptionId: '',
+          updatedAt: serverTimestamp(),
+        });
+      }
+
       return {
         currency: (data.currency as CurrencyCode) || 'INR',
         language: (data.language as LanguageCode) || 'en',
         activeHouseholdId: data.activeHouseholdId || undefined,
+        billing: {
+          plan,
+          trialEndsAtMs: trialEndsAtTs.toMillis(),
+          subscriptionId,
+        },
       };
     }
+
     const cleanName = (user.displayName || user.email?.split('@')[0] || 'Family Member').slice(0, 80);
+    const trialEndsAtMs = Date.now() + TRIAL_DAYS * DAY_MS;
     await setDoc(ref, {
       uid: user.uid,
       displayName: cleanName,
@@ -55,12 +86,35 @@ export async function ensureUserProfile(user: User): Promise<{
       photoURL: (user.photoURL || '').slice(0, 500),
       currency: 'INR',
       language: 'en',
+      plan: 'trial',
+      trialEndsAt: Timestamp.fromMillis(trialEndsAtMs),
+      subscriptionId: '',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    return { currency: 'INR', language: 'en' };
+    return {
+      currency: 'INR',
+      language: 'en',
+      billing: {
+        plan: 'trial',
+        trialEndsAtMs,
+        subscriptionId: '',
+      },
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+  }
+}
+
+export async function markTrialExpired(uid: string): Promise<void> {
+  const ref = doc(db, 'users', uid);
+  try {
+    await updateDoc(ref, {
+      plan: 'expired',
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal if server time slightly precedes local clock or plan already transitioned
   }
 }
 
