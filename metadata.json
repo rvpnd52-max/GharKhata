@@ -1,0 +1,6 @@
+{
+  "name": "GharKhata — Family Expense Tracker",
+  "description": "A modern shared household ledger for tracking daily family expenses, income, monthly budgets, savings goals, domestic help muster cards, bills, and warranties with real-time sync.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

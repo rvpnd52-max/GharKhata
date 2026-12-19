@@ -1,0 +1,218 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and UI preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP", "AED"] },
+        "language": { "type": "string", "enum": ["en", "hi"] },
+        "activeHouseholdId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "currency", "language", "createdAt", "updatedAt"]
+    },
+    "HouseholdRef": {
+      "title": "HouseholdRef",
+      "description": "Index entry linking a user to a household they belong to.",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "role": { "type": "string", "enum": ["owner", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["householdId", "name", "role", "joinedAt"]
+    },
+    "Household": {
+      "title": "Household",
+      "description": "A shared home or family ledger space.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP", "AED"] },
+        "monthlyBudget": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[A-Z0-9]{6,12}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "currency", "monthlyBudget", "ownerId", "inviteCode", "createdAt", "updatedAt"]
+    },
+    "InviteCode": {
+      "title": "InviteCode",
+      "description": "Public lookup record mapping an invite code to a householdId for joining.",
+      "type": "object",
+      "properties": {
+        "householdId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "householdName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["householdId", "householdName", "ownerId", "createdAt"]
+    },
+    "HouseholdMember": {
+      "title": "HouseholdMember",
+      "description": "Membership record inside a household subcollection (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["owner", "member"] },
+        "inviteCode": { "type": "string", "maxLength": 12 },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "joinedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "A family income or expense entry.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["expense", "income"] },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 200 },
+        "paymentMode": { "type": "string", "enum": ["UPI", "Cash", "Card", "Bank", "Other"] },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "receiptRef": { "type": "string", "maxLength": 120 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "amount", "category", "note", "paymentMode", "date", "monthKey", "memberId", "memberName", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Budget": {
+      "title": "Budget",
+      "description": "Monthly spending limit for a category.",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "limit": { "type": "number" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "limit", "updatedBy", "updatedAt"]
+    },
+    "SavingsGoal": {
+      "title": "SavingsGoal",
+      "description": "Shared family savings goal or piggy bank.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetAmount": { "type": "number" },
+        "savedAmount": { "type": "number" },
+        "targetDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "theme": { "type": "string", "enum": ["travel", "home", "emergency", "education", "festival"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "targetAmount", "savedAmount", "targetDate", "theme", "createdBy", "createdAt", "updatedAt"]
+    },
+    "DomesticStaff": {
+      "title": "DomesticStaff",
+      "description": "Household staff or daily vendor tracked via muster cards.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "role": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "rateType": { "type": "string", "enum": ["monthly", "daily"] },
+        "rate": { "type": "number" },
+        "contactHint": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "role", "rateType", "rate", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MusterSheet": {
+      "title": "MusterSheet",
+      "description": "Monthly attendance record for a domestic staff member (max 31 days).",
+      "type": "object",
+      "properties": {
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "days": { "type": "object" },
+        "paid": { "type": "boolean" },
+        "paidAmount": { "type": "number" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["monthKey", "days", "paid", "paidAmount", "updatedBy", "updatedAt"]
+    },
+    "BillItem": {
+      "title": "BillItem",
+      "description": "Recurring household bill or appliance warranty tracker.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "kind": { "type": "string", "enum": ["bill", "warranty"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "amount": { "type": "number" },
+        "dueDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "cycle": { "type": "string", "enum": ["monthly", "quarterly", "yearly", "once"] },
+        "status": { "type": "string", "enum": ["upcoming", "paid"] },
+        "vendor": { "type": "string", "maxLength": 60 },
+        "lastPaidMonth": { "type": "string", "maxLength": 7 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "kind", "category", "amount", "dueDate", "cycle", "status", "createdBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and preferences accessible only by the owner."
+    },
+    "/users/{userId}/householdRefs/{householdId}": {
+      "schema": { "$ref": "#/entities/HouseholdRef" },
+      "description": "Private index of households joined by the user."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/InviteCode" },
+      "description": "Single-get invite code lookup table for joining a household."
+    },
+    "/households/{householdId}": {
+      "schema": { "$ref": "#/entities/Household" },
+      "description": "Shared household ledger space."
+    },
+    "/households/{householdId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/HouseholdMember" },
+      "description": "Non-PII membership records for a household."
+    },
+    "/households/{householdId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Household income and expense entries."
+    },
+    "/households/{householdId}/budgets/{categoryId}": {
+      "schema": { "$ref": "#/entities/Budget" },
+      "description": "Monthly spending budgets per category."
+    },
+    "/households/{householdId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/SavingsGoal" },
+      "description": "Shared family savings goals."
+    },
+    "/households/{householdId}/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/DomesticStaff" },
+      "description": "Household staff and daily vendors."
+    },
+    "/households/{householdId}/staff/{staffId}/muster/{monthKey}": {
+      "schema": { "$ref": "#/entities/MusterSheet" },
+      "description": "Monthly attendance muster sheets for staff."
+    },
+    "/households/{householdId}/bills/{billId}": {
+      "schema": { "$ref": "#/entities/BillItem" },
+      "description": "Recurring bills and appliance warranty reminders."
+    }
+  }
+}

@@ -1,0 +1,410 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global Hardened Helpers
+    // ------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidMonthKey(m) {
+      return m is string && m.size() == 7 && m.matches('^\\d{4}-\\d{2}$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 12 && code.matches('^[A-Z0-9]{6,12}$');
+    }
+
+    function isValidCurrency(cur) {
+      return cur in ['INR', 'USD', 'EUR', 'GBP', 'AED'];
+    }
+
+    function isHouseholdMember(householdId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.uid));
+    }
+
+    function isHouseholdOwner(householdId) {
+      return isSignedIn() && get(/databases/$(database)/documents/households/$(householdId)).data.ownerId == request.auth.uid;
+    }
+
+    // ------------------------------------------------------------------
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // ------------------------------------------------------------------
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'currency', 'language', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'currency', 'language', 'activeHouseholdId', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == uid && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('email' in data) || (data.email is string && data.email.size() <= 120))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && isValidCurrency(data.currency)
+        && data.language in ['en', 'hi']
+        && (!('activeHouseholdId' in data) || (data.activeHouseholdId is string && data.activeHouseholdId.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHouseholdRef(data, householdId) {
+      return data.keys().hasAll(['householdId', 'name', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['householdId', 'name', 'role', 'joinedAt'])
+        && data.householdId is string && data.householdId == householdId && isValidId(data.householdId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.role in ['owner', 'member']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidHousehold(data) {
+      return data.keys().hasAll(['name', 'currency', 'monthlyBudget', 'ownerId', 'inviteCode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'currency', 'monthlyBudget', 'ownerId', 'inviteCode', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && isValidCurrency(data.currency)
+        && data.monthlyBudget is number && data.monthlyBudget >= 0 && data.monthlyBudget <= 100000000
+        && data.ownerId is string && isValidId(data.ownerId)
+        && isValidInviteCode(data.inviteCode)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvite(data, code) {
+      return data.keys().hasAll(['householdId', 'householdName', 'ownerId', 'createdAt'])
+        && data.keys().hasOnly(['householdId', 'householdName', 'ownerId', 'createdAt'])
+        && isValidInviteCode(code)
+        && data.householdId is string && isValidId(data.householdId)
+        && data.householdName is string && data.householdName.size() >= 1 && data.householdName.size() <= 60
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMember(data, memberId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'inviteCode', 'joinedAt'])
+        && data.uid is string && data.uid == memberId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.role in ['owner', 'member']
+        && (!('inviteCode' in data) || isValidInviteCode(data.inviteCode))
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['type', 'amount', 'category', 'note', 'paymentMode', 'date', 'monthKey', 'memberId', 'memberName', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['type', 'amount', 'category', 'note', 'paymentMode', 'date', 'monthKey', 'memberId', 'memberName', 'receiptRef', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.type in ['expense', 'income']
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && data.note is string && data.note.size() <= 200
+        && data.paymentMode in ['UPI', 'Cash', 'Card', 'Bank', 'Other']
+        && isValidDateStr(data.date)
+        && isValidMonthKey(data.monthKey)
+        && data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 128
+        && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80
+        && (!('receiptRef' in data) || (data.receiptRef is string && data.receiptRef.size() <= 120))
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBudget(data) {
+      return data.keys().hasAll(['category', 'limit', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['category', 'limit', 'updatedBy', 'updatedAt'])
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && data.limit is number && data.limit >= 0 && data.limit <= 100000000
+        && data.updatedBy is string && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGoal(data) {
+      return data.keys().hasAll(['name', 'targetAmount', 'savedAmount', 'targetDate', 'theme', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'targetAmount', 'savedAmount', 'targetDate', 'theme', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.targetAmount is number && data.targetAmount > 0 && data.targetAmount <= 100000000
+        && data.savedAmount is number && data.savedAmount >= 0 && data.savedAmount <= 100000000
+        && isValidDateStr(data.targetDate)
+        && data.theme in ['travel', 'home', 'emergency', 'education', 'festival']
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaff(data) {
+      return data.keys().hasAll(['name', 'role', 'rateType', 'rate', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'role', 'rateType', 'rate', 'contactHint', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.role is string && data.role.size() >= 1 && data.role.size() <= 40
+        && data.rateType in ['monthly', 'daily']
+        && data.rate is number && data.rate > 0 && data.rate <= 1000000
+        && (!('contactHint' in data) || (data.contactHint is string && data.contactHint.size() <= 40))
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMuster(data, monthKey) {
+      return data.keys().hasAll(['monthKey', 'days', 'paid', 'paidAmount', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['monthKey', 'days', 'paid', 'paidAmount', 'updatedBy', 'updatedAt'])
+        && data.monthKey is string && data.monthKey == monthKey && isValidMonthKey(data.monthKey)
+        && data.days is map && data.days.size() <= 31
+        && data.paid is bool
+        && data.paidAmount is number && data.paidAmount >= 0 && data.paidAmount <= 10000000
+        && data.updatedBy is string && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBill(data) {
+      return data.keys().hasAll(['title', 'kind', 'category', 'amount', 'dueDate', 'cycle', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'kind', 'category', 'amount', 'dueDate', 'cycle', 'status', 'vendor', 'lastPaidMonth', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.kind in ['bill', 'warranty']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && data.amount is number && data.amount >= 0 && data.amount <= 100000000
+        && isValidDateStr(data.dueDate)
+        && data.cycle in ['monthly', 'quarterly', 'yearly', 'once']
+        && data.status in ['upcoming', 'paid']
+        && (!('vendor' in data) || (data.vendor is string && data.vendor.size() <= 60))
+        && (!('lastPaidMonth' in data) || (data.lastPaidMonth is string && data.lastPaidMonth.size() <= 7))
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // Users (Private PII + Personal Household Index)
+    // ------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidUserProfile(incoming(), userId)
+        && isVerified() && isValidId(userId) && request.auth.uid == userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'currency', 'language', 'activeHouseholdId', 'updatedAt']);
+      allow delete: if false;
+
+      match /householdRefs/{householdId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(householdId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isVerified() && isValidId(userId) && isValidId(householdId) && request.auth.uid == userId
+          && isValidHouseholdRef(incoming(), householdId)
+          && incoming().joinedAt == request.time;
+        allow update: if isValidHouseholdRef(incoming(), householdId)
+          && isVerified() && isValidId(userId) && isValidId(householdId) && request.auth.uid == userId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().role == existing().role
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name']);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(householdId) && request.auth.uid == userId;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Invites (Single-Doc Get Lookup Only, No Listing)
+    // ------------------------------------------------------------------
+    match /invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+      allow list: if false;
+      allow create: if isVerified() && isValidInvite(incoming(), inviteCode)
+        && incoming().createdAt == request.time
+        && getAfter(/databases/$(database)/documents/households/$(incoming().householdId)).data.ownerId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isVerified() && isValidInviteCode(inviteCode) && existing().ownerId == request.auth.uid;
+    }
+
+    // ------------------------------------------------------------------
+    // Households & Shared Subcollections (Master Gate)
+    // ------------------------------------------------------------------
+    match /households/{householdId} {
+      allow get: if isSignedIn() && isValidId(householdId) && isHouseholdMember(householdId);
+      allow list: if false;
+      allow create: if isVerified() && isValidId(householdId)
+        && isValidHousehold(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.uid));
+      allow update: if isValidHousehold(incoming())
+        && isVerified() && isValidId(householdId) && isHouseholdMember(householdId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isHouseholdOwner(householdId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'currency', 'monthlyBudget', 'inviteCode', 'updatedAt']))
+          || incoming().diff(existing()).affectedKeys().hasOnly(['monthlyBudget', 'updatedAt'])
+        );
+      allow delete: if isVerified() && isValidId(householdId) && isHouseholdOwner(householdId);
+
+      // Members subcollection (non-PII)
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(householdId) && isValidId(memberId) && (memberId == request.auth.uid || isHouseholdMember(householdId));
+        allow list: if isSignedIn() && isHouseholdMember(householdId);
+        allow create: if isVerified() && isValidId(householdId) && isValidId(memberId)
+          && isValidMember(incoming(), memberId)
+          && memberId == request.auth.uid
+          && incoming().joinedAt == request.time
+          && (
+            (incoming().role == 'owner' && getAfter(/databases/$(database)/documents/households/$(householdId)).data.ownerId == request.auth.uid)
+            || (
+              incoming().role == 'member'
+              && ('inviteCode' in incoming())
+              && exists(/databases/$(database)/documents/invites/$(incoming().inviteCode))
+              && get(/databases/$(database)/documents/invites/$(incoming().inviteCode)).data.householdId == householdId
+            )
+          );
+        allow update: if isValidMember(incoming(), memberId)
+          && isVerified() && isValidId(householdId) && isValidId(memberId)
+          && memberId == request.auth.uid
+          && incoming().role == existing().role
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName']);
+        allow delete: if isVerified() && isValidId(householdId) && isValidId(memberId)
+          && (isHouseholdOwner(householdId) || memberId == request.auth.uid);
+      }
+
+      // Transactions Ledger
+      match /transactions/{txId} {
+        allow get: if isSignedIn() && isValidId(householdId) && isValidId(txId) && isHouseholdMember(householdId);
+        allow list: if isSignedIn() && isHouseholdMember(householdId);
+        allow create: if isVerified() && isValidId(householdId) && isValidId(txId)
+          && isValidTransaction(incoming())
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHouseholdMember(householdId);
+        allow update: if isValidTransaction(incoming())
+          && isVerified() && isValidId(householdId) && isValidId(txId)
+          && isHouseholdMember(householdId)
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amount', 'category', 'note', 'paymentMode', 'date', 'monthKey', 'memberId', 'memberName', 'receiptRef', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(householdId) && isValidId(txId) && isHouseholdMember(householdId);
+      }
+
+      // Category Budgets
+      match /budgets/{categoryId} {
+        allow get: if isSignedIn() && isValidId(householdId) && isValidId(categoryId) && isHouseholdMember(householdId);
+        allow list: if isSignedIn() && isHouseholdMember(householdId);
+        allow create: if isVerified() && isValidId(householdId) && isValidId(categoryId)
+          && isValidBudget(incoming())
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+          && isHouseholdMember(householdId);
+        allow update: if isValidBudget(incoming())
+          && isVerified() && isValidId(householdId) && isValidId(categoryId)
+          && isHouseholdMember(householdId)
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'limit', 'updatedBy', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(householdId) && isValidId(categoryId) && isHouseholdMember(householdId);
+      }
+
+      // Savings Goals
+      match /goals/{goalId} {
+        allow get: if isSignedIn() && isValidId(householdId) && isValidId(goalId) && isHouseholdMember(householdId);
+        allow list: if isSignedIn() && isHouseholdMember(householdId);
+        allow create: if isVerified() && isValidId(householdId) && isValidId(goalId)
+          && isValidGoal(incoming())
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHouseholdMember(householdId);
+        allow update: if isValidGoal(incoming())
+          && isVerified() && isValidId(householdId) && isValidId(goalId)
+          && isHouseholdMember(householdId)
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'targetAmount', 'savedAmount', 'targetDate', 'theme', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['savedAmount', 'updatedAt'])
+          );
+        allow delete: if isVerified() && isValidId(householdId) && isValidId(goalId) && isHouseholdMember(householdId);
+      }
+
+      // Domestic Help & Vendors
+      match /staff/{staffId} {
+        allow get: if isSignedIn() && isValidId(householdId) && isValidId(staffId) && isHouseholdMember(householdId);
+        allow list: if isSignedIn() && isHouseholdMember(householdId);
+        allow create: if isVerified() && isValidId(householdId) && isValidId(staffId)
+          && isValidStaff(incoming())
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHouseholdMember(householdId);
+        allow update: if isValidStaff(incoming())
+          && isVerified() && isValidId(householdId) && isValidId(staffId)
+          && isHouseholdMember(householdId)
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'rateType', 'rate', 'contactHint', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(householdId) && isValidId(staffId) && isHouseholdMember(householdId);
+
+        // Monthly Muster Attendance Sheets
+        match /muster/{monthKey} {
+          allow get: if isSignedIn() && isValidId(householdId) && isValidId(staffId) && isValidMonthKey(monthKey) && isHouseholdMember(householdId);
+          allow list: if isSignedIn() && isHouseholdMember(householdId);
+          allow create: if isVerified() && isValidId(householdId) && isValidId(staffId) && isValidMonthKey(monthKey)
+            && isValidMuster(incoming(), monthKey)
+            && incoming().updatedBy == request.auth.uid
+            && incoming().updatedAt == request.time
+            && isHouseholdMember(householdId);
+          allow update: if isValidMuster(incoming(), monthKey)
+            && isVerified() && isValidId(householdId) && isValidId(staffId) && isValidMonthKey(monthKey)
+            && isHouseholdMember(householdId)
+            && incoming().updatedBy == request.auth.uid
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['days', 'paid', 'paidAmount', 'updatedBy', 'updatedAt']);
+          allow delete: if isVerified() && isValidId(householdId) && isValidId(staffId) && isValidMonthKey(monthKey) && isHouseholdMember(householdId);
+        }
+      }
+
+      // Recurring Bills & Warranties
+      match /bills/{billId} {
+        allow get: if isSignedIn() && isValidId(householdId) && isValidId(billId) && isHouseholdMember(householdId);
+        allow list: if isSignedIn() && isHouseholdMember(householdId);
+        allow create: if isVerified() && isValidId(householdId) && isValidId(billId)
+          && isValidBill(incoming())
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isHouseholdMember(householdId);
+        allow update: if isValidBill(incoming())
+          && isVerified() && isValidId(householdId) && isValidId(billId)
+          && isHouseholdMember(householdId)
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'kind', 'category', 'amount', 'dueDate', 'cycle', 'status', 'vendor', 'lastPaidMonth', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(householdId) && isValidId(billId) && isHouseholdMember(householdId);
+      }
+    }
+  }
+}
