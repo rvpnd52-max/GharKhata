@@ -42,7 +42,7 @@ service cloud.firestore {
     }
 
     function isValidCurrency(cur) {
-      return cur in ['INR', 'USD', 'EUR', 'GBP', 'AED'];
+      return cur in ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD', 'AUD', 'CAD', 'JPY', 'SAR', 'MYR', 'BDT'];
     }
 
     function isHouseholdMember(householdId) {
@@ -51,6 +51,15 @@ service cloud.firestore {
 
     function isHouseholdOwner(householdId) {
       return isSignedIn() && get(/databases/$(database)/documents/households/$(householdId)).data.ownerId == request.auth.uid;
+    }
+
+    function isHouseholdAdminOrOwner(householdId) {
+      return isHouseholdOwner(householdId)
+        || (
+          isSignedIn()
+          && exists(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.uid))
+          && get(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.uid)).data.role == 'admin'
+        );
     }
 
     // ------------------------------------------------------------------
@@ -62,11 +71,11 @@ service cloud.firestore {
         && data.uid is string && data.uid == uid && data.uid.size() <= 128
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && (!('email' in data) || (data.email is string && data.email.size() <= 120))
-        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500 && (data.photoURL == '' || data.photoURL.matches('^https://.*'))))
         && isValidCurrency(data.currency)
-        && data.language in ['en', 'hi']
+        && data.language in ['en', 'hi', 'es', 'fr']
         && (!('activeHouseholdId' in data) || (data.activeHouseholdId is string && data.activeHouseholdId.size() <= 128))
-        && data.plan in ['trial', 'active', 'expired', 'canceled']
+        && data.plan in ['trial', 'free', 'active', 'premium', 'family_pro', 'expired', 'canceled']
         && data.trialEndsAt is timestamp
         && (!('subscriptionId' in data) || (data.subscriptionId is string && data.subscriptionId.size() <= 120))
         && data.createdAt is timestamp
@@ -78,16 +87,19 @@ service cloud.firestore {
         && data.keys().hasOnly(['householdId', 'name', 'role', 'joinedAt'])
         && data.householdId is string && data.householdId == householdId && isValidId(data.householdId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
-        && data.role in ['owner', 'member']
+        && data.role in ['owner', 'admin', 'member']
         && data.joinedAt is timestamp;
     }
 
     function isValidHousehold(data) {
       return data.keys().hasAll(['name', 'currency', 'monthlyBudget', 'ownerId', 'inviteCode', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'currency', 'monthlyBudget', 'ownerId', 'inviteCode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'currency', 'monthlyBudget', 'maxMembers', 'memberCount', 'lastRemovedMemberId', 'ownerId', 'inviteCode', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
         && isValidCurrency(data.currency)
         && data.monthlyBudget is number && data.monthlyBudget >= 0 && data.monthlyBudget <= 100000000
+        && (!('maxMembers' in data) || (data.maxMembers is number && data.maxMembers >= 1 && data.maxMembers <= 8))
+        && (!('memberCount' in data) || (data.memberCount is int && data.memberCount >= 1 && data.memberCount <= 8))
+        && (!('lastRemovedMemberId' in data) || isValidId(data.lastRemovedMemberId))
         && data.ownerId is string && isValidId(data.ownerId)
         && isValidInviteCode(data.inviteCode)
         && data.createdAt is timestamp
@@ -96,12 +108,30 @@ service cloud.firestore {
 
     function isValidInvite(data, code) {
       return data.keys().hasAll(['householdId', 'householdName', 'ownerId', 'createdAt'])
-        && data.keys().hasOnly(['householdId', 'householdName', 'ownerId', 'createdAt'])
+        && data.keys().hasOnly(['householdId', 'householdName', 'ownerId', 'enforcesMemberCap', 'createdAt'])
         && isValidInviteCode(code)
         && data.householdId is string && isValidId(data.householdId)
         && data.householdName is string && data.householdName.size() >= 1 && data.householdName.size() <= 60
-        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.ownerId is string && (data.ownerId == request.auth.uid || isHouseholdAdminOrOwner(data.householdId)) && isValidId(data.ownerId)
+        && (!('enforcesMemberCap' in data) || data.enforcesMemberCap is bool)
         && data.createdAt is timestamp;
+    }
+
+    function allowedMaxMembersForUser(uid) {
+      return (exists(/databases/$(database)/documents/subscriptions/$(uid))
+        && get(/databases/$(database)/documents/subscriptions/$(uid)).data.status in ['active', 'grace_period', 'canceled_active'])
+        ? (get(/databases/$(database)/documents/subscriptions/$(uid)).data.plan == 'family_pro'
+            ? 8
+            : (get(/databases/$(database)/documents/subscriptions/$(uid)).data.plan == 'premium' ? 4 : 2))
+        : (exists(/databases/$(database)/documents/users/$(uid))
+            && get(/databases/$(database)/documents/users/$(uid)).data.plan == 'trial'
+            && get(/databases/$(database)/documents/users/$(uid)).data.trialEndsAt > request.time
+            ? 8
+            : 2);
+    }
+
+    function householdEffectiveMax(data) {
+      return ('maxMembers' in data) ? data.maxMembers : 8;
     }
 
     function isValidMember(data, memberId) {
@@ -109,7 +139,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['uid', 'displayName', 'role', 'inviteCode', 'joinedAt'])
         && data.uid is string && data.uid == memberId && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
-        && data.role in ['owner', 'member']
+        && data.role in ['owner', 'admin', 'member']
         && (!('inviteCode' in data) || isValidInviteCode(data.inviteCode))
         && data.joinedAt is timestamp;
     }
@@ -124,6 +154,7 @@ service cloud.firestore {
         && data.paymentMode in ['UPI', 'Cash', 'Card', 'Bank', 'Other']
         && isValidDateStr(data.date)
         && isValidMonthKey(data.monthKey)
+        && data.date[0:7] == data.monthKey
         && data.memberId is string && data.memberId.size() >= 1 && data.memberId.size() <= 128
         && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80
         && (!('receiptRef' in data) || (data.receiptRef is string && data.receiptRef.size() <= 120))
@@ -189,7 +220,7 @@ service cloud.firestore {
         && data.cycle in ['monthly', 'quarterly', 'yearly', 'once']
         && data.status in ['upcoming', 'paid']
         && (!('vendor' in data) || (data.vendor is string && data.vendor.size() <= 60))
-        && (!('lastPaidMonth' in data) || (data.lastPaidMonth is string && data.lastPaidMonth.size() <= 7))
+        && (!('lastPaidMonth' in data) || (data.lastPaidMonth is string && (data.lastPaidMonth == '' || isValidMonthKey(data.lastPaidMonth))))
         && data.createdBy is string && isValidId(data.createdBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -205,7 +236,7 @@ service cloud.firestore {
         && isValidUserProfile(incoming(), userId)
         && incoming().plan == 'trial'
         && incoming().trialEndsAt > request.time
-        && incoming().trialEndsAt <= request.time + duration.value(31, 'd')
+        && incoming().trialEndsAt <= request.time + duration.value(8, 'd')
         && (!('subscriptionId' in incoming()) || incoming().subscriptionId == '')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -217,23 +248,24 @@ service cloud.firestore {
           // Standard profile & UI preference updates (billing fields immutable)
           (
             ('plan' in existing())
+            && ('trialEndsAt' in existing())
             && incoming().plan == existing().plan
             && incoming().trialEndsAt == existing().trialEndsAt
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'currency', 'language', 'activeHouseholdId', 'updatedAt'])
           )
-          // One-time 30-day free trial initialization for legacy profiles lacking billing fields
+          // One-time 7-day free trial initialization for legacy/partial profiles lacking billing fields
           || (
-            !('plan' in existing())
-            && !('trialEndsAt' in existing())
+            (!('plan' in existing()) || !('trialEndsAt' in existing()))
             && incoming().plan == 'trial'
             && incoming().trialEndsAt > request.time
-            && incoming().trialEndsAt <= request.time + duration.value(31, 'd')
+            && incoming().trialEndsAt <= request.time + duration.value(8, 'd')
             && (!('subscriptionId' in incoming()) || incoming().subscriptionId == '')
             && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'trialEndsAt', 'subscriptionId', 'updatedAt'])
           )
           // Allow client to mark an elapsed trial as expired (never self-upgrade to active)
           || (
             ('plan' in existing())
+            && ('trialEndsAt' in existing())
             && existing().plan == 'trial'
             && request.time >= existing().trialEndsAt
             && incoming().plan == 'expired'
@@ -248,13 +280,35 @@ service cloud.firestore {
         allow list: if isSignedIn() && request.auth.uid == userId;
         allow create: if isVerified() && isValidId(userId) && isValidId(householdId) && request.auth.uid == userId
           && isValidHouseholdRef(incoming(), householdId)
-          && incoming().joinedAt == request.time;
+          && incoming().joinedAt == request.time
+          && existsAfter(/databases/$(database)/documents/households/$(householdId)/members/$(userId))
+          && getAfter(/databases/$(database)/documents/households/$(householdId)/members/$(userId)).data.role == incoming().role;
         allow update: if isValidHouseholdRef(incoming(), householdId)
           && isVerified() && isValidId(userId) && isValidId(householdId) && request.auth.uid == userId
           && incoming().joinedAt == existing().joinedAt
           && incoming().role == existing().role
           && incoming().diff(existing()).affectedKeys().hasOnly(['name']);
         allow delete: if isVerified() && isValidId(userId) && isValidId(householdId) && request.auth.uid == userId;
+      }
+
+      // Strictly private personal transactions (isolated per user, never readable by other household members)
+      match /privateTransactions/{txId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(txId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isVerified() && isValidId(userId) && isValidId(txId) && request.auth.uid == userId
+          && isValidTransaction(incoming())
+          && incoming().createdBy == request.auth.uid
+          && incoming().memberId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidTransaction(incoming())
+          && isVerified() && isValidId(userId) && isValidId(txId) && request.auth.uid == userId
+          && incoming().createdBy == existing().createdBy
+          && incoming().memberId == request.auth.uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amount', 'category', 'note', 'paymentMode', 'date', 'monthKey', 'memberId', 'memberName', 'receiptRef', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(txId) && request.auth.uid == userId;
       }
     }
 
@@ -266,9 +320,11 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isVerified() && isValidInvite(incoming(), inviteCode)
         && incoming().createdAt == request.time
-        && getAfter(/databases/$(database)/documents/households/$(incoming().householdId)).data.ownerId == request.auth.uid;
+        && getAfter(/databases/$(database)/documents/households/$(incoming().householdId)).data.inviteCode == inviteCode
+        && (getAfter(/databases/$(database)/documents/households/$(incoming().householdId)).data.ownerId == request.auth.uid || isHouseholdAdminOrOwner(incoming().householdId));
       allow update: if false;
-      allow delete: if isVerified() && isValidInviteCode(inviteCode) && existing().ownerId == request.auth.uid;
+      allow delete: if isVerified() && isValidInviteCode(inviteCode)
+        && (existing().ownerId == request.auth.uid || isHouseholdAdminOrOwner(existing().householdId));
     }
 
     // ------------------------------------------------------------------
@@ -280,17 +336,61 @@ service cloud.firestore {
       allow create: if isVerified() && isValidId(householdId)
         && isValidHousehold(incoming())
         && incoming().ownerId == request.auth.uid
+        && (!('maxMembers' in incoming()) || incoming().maxMembers <= allowedMaxMembersForUser(request.auth.uid))
+        && (!('memberCount' in incoming()) || incoming().memberCount == 1)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.uid));
       allow update: if isValidHousehold(incoming())
-        && isVerified() && isValidId(householdId) && isHouseholdMember(householdId)
+        && isVerified() && isValidId(householdId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isHouseholdOwner(householdId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'currency', 'monthlyBudget', 'inviteCode', 'updatedAt']))
-          || incoming().diff(existing()).affectedKeys().hasOnly(['monthlyBudget', 'updatedAt'])
+          // Owner settings update (plan-aware maxMembers ceiling)
+          (
+            isHouseholdOwner(householdId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'currency', 'monthlyBudget', 'maxMembers', 'inviteCode', 'updatedAt'])
+            && (!('maxMembers' in incoming()) || incoming().maxMembers <= allowedMaxMembersForUser(request.auth.uid))
+          )
+          // One-time owner backfill of memberCount for legacy households
+          || (
+            isHouseholdOwner(householdId)
+            && !('memberCount' in existing())
+            && ('memberCount' in incoming())
+            && incoming().memberCount is int
+            && incoming().memberCount >= 1
+            && incoming().memberCount <= householdEffectiveMax(existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt'])
+          )
+          // Admin or owner household details & invite code rotation
+          || (isHouseholdAdminOrOwner(householdId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'monthlyBudget', 'inviteCode', 'updatedAt']))
+          // Collaborative budget adjustment by any member
+          || (isHouseholdMember(householdId) && incoming().diff(existing()).affectedKeys().hasOnly(['monthlyBudget', 'updatedAt']))
+          // Atomic member join increment (transactional cap protection under simultaneous requests)
+          || (
+            ('memberCount' in existing())
+            && ('memberCount' in incoming())
+            && incoming().memberCount == existing().memberCount + 1
+            && existing().memberCount < householdEffectiveMax(existing())
+            && incoming().memberCount <= householdEffectiveMax(existing())
+            && !exists(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/households/$(householdId)/members/$(request.auth.uid))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt'])
+          )
+          // Atomic member leave/remove decrement (MUST delete an actual existing member doc in same tx/batch)
+          || (
+            ('memberCount' in existing())
+            && ('memberCount' in incoming())
+            && existing().memberCount > 1
+            && incoming().memberCount == existing().memberCount - 1
+            && ('lastRemovedMemberId' in incoming())
+            && isValidId(incoming().lastRemovedMemberId)
+            && exists(/databases/$(database)/documents/households/$(householdId)/members/$(incoming().lastRemovedMemberId))
+            && !existsAfter(/databases/$(database)/documents/households/$(householdId)/members/$(incoming().lastRemovedMemberId))
+            && (incoming().lastRemovedMemberId == request.auth.uid || isHouseholdAdminOrOwner(householdId))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'lastRemovedMemberId', 'updatedAt'])
+          )
         );
       allow delete: if isVerified() && isValidId(householdId) && isHouseholdOwner(householdId);
 
@@ -309,16 +409,43 @@ service cloud.firestore {
               && ('inviteCode' in incoming())
               && exists(/databases/$(database)/documents/invites/$(incoming().inviteCode))
               && get(/databases/$(database)/documents/invites/$(incoming().inviteCode)).data.householdId == householdId
+              && get(/databases/$(database)/documents/households/$(householdId)).data.inviteCode == incoming().inviteCode
+              && (
+                !('memberCount' in get(/databases/$(database)/documents/households/$(householdId)).data)
+                || (
+                  get(/databases/$(database)/documents/households/$(householdId)).data.memberCount < householdEffectiveMax(get(/databases/$(database)/documents/households/$(householdId)).data)
+                  && getAfter(/databases/$(database)/documents/households/$(householdId)).data.memberCount == get(/databases/$(database)/documents/households/$(householdId)).data.memberCount + 1
+                )
+              )
             )
           );
         allow update: if isValidMember(incoming(), memberId)
           && isVerified() && isValidId(householdId) && isValidId(memberId)
-          && memberId == request.auth.uid
-          && incoming().role == existing().role
           && incoming().joinedAt == existing().joinedAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName']);
+          && (
+            (memberId == request.auth.uid && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName']))
+            || (
+              isHouseholdOwner(householdId)
+              && memberId != request.auth.uid
+              && memberId != get(/databases/$(database)/documents/households/$(householdId)).data.ownerId
+              && incoming().role in ['admin', 'member']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['role'])
+            )
+          );
         allow delete: if isVerified() && isValidId(householdId) && isValidId(memberId)
-          && (isHouseholdOwner(householdId) || memberId == request.auth.uid);
+          && memberId != get(/databases/$(database)/documents/households/$(householdId)).data.ownerId
+          && (
+            memberId == request.auth.uid
+            || (isHouseholdOwner(householdId) && memberId != request.auth.uid)
+            || (isHouseholdAdminOrOwner(householdId) && existing().role == 'member')
+          )
+          && (
+            !('memberCount' in get(/databases/$(database)/documents/households/$(householdId)).data)
+            || (
+              getAfter(/databases/$(database)/documents/households/$(householdId)).data.memberCount == get(/databases/$(database)/documents/households/$(householdId)).data.memberCount - 1
+              && getAfter(/databases/$(database)/documents/households/$(householdId)).data.lastRemovedMemberId == memberId
+            )
+          );
       }
 
       // Transactions Ledger
@@ -439,6 +566,24 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'kind', 'category', 'amount', 'dueDate', 'cycle', 'status', 'vendor', 'lastPaidMonth', 'updatedAt']);
         allow delete: if isVerified() && isValidId(householdId) && isValidId(billId) && isHouseholdMember(householdId);
       }
+    }
+
+    // ------------------------------------------------------------------
+    // Billing & Subscriptions (Server-Authoritative, Zero Client Writes)
+    // Raw purchase tokens are NEVER stored here — only SHA-256 hashes.
+    // ------------------------------------------------------------------
+    match /subscriptions/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    match /billingTokens/{tokenHash} {
+      allow read, write: if false;
+    }
+
+    match /billingEvents/{eventId} {
+      allow read, write: if false;
     }
   }
 }

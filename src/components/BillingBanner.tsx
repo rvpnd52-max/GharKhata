@@ -1,6 +1,6 @@
 import React from 'react';
 import { AlertTriangle, Crown, Download, FileJson, Sparkles } from 'lucide-react';
-import { BillingState, getTrialDaysLeft, isBillingExpired } from '../types';
+import { BillingState, getTrialDaysLeft, isBillingExpired, isPaidPlan } from '../types';
 
 interface TrialStatusBadgeProps {
   billing: BillingState;
@@ -11,15 +11,60 @@ export const TrialStatusBadge: React.FC<TrialStatusBadgeProps> = ({ billing, onC
   const expired = isBillingExpired(billing);
   const daysLeft = getTrialDaysLeft(billing.trialEndsAtMs);
 
-  if (billing.plan === 'active') {
+  if (billing.status === 'grace_period') {
     return (
       <button
         type="button"
         onClick={onClick}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-[#E6F4F2] dark:bg-[#14B8A6]/15 text-[#0F766E] dark:text-[#5EEAD4] border border-[#0F766E]/20 dark:border-[#14B8A6]/30 hover:bg-[#D5ECE8] dark:hover:bg-[#14B8A6]/25 transition-colors whitespace-nowrap shrink-0"
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-[#FEF3C7] dark:bg-[#D97706]/20 text-[#92400E] dark:text-[#FCD34D] border border-[#D97706]/30 hover:bg-[#FDE68A] transition-colors whitespace-nowrap shrink-0"
+      >
+        <AlertTriangle className="w-3.5 h-3.5" />
+        <span>Grace period</span>
+      </button>
+    );
+  }
+
+  if (billing.status === 'on_hold' || billing.status === 'revoked') {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-[#FEF2F2] dark:bg-[#DC2626]/20 text-[#B91C1C] dark:text-[#FCA5A5] border border-[#DC2626]/30 hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+      >
+        <AlertTriangle className="w-3.5 h-3.5" />
+        <span>{billing.status === 'revoked' ? 'Revoked' : 'On hold'}</span>
+      </button>
+    );
+  }
+
+  if (isPaidPlan(billing.plan) && !expired) {
+    const planLabel =
+      billing.plan === 'family_pro'
+        ? 'Family Pro'
+        : billing.plan === 'premium'
+        ? 'Premium'
+        : 'Pro Active';
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-[#0F172A] dark:bg-[#14B8A6]/20 text-[#5EEAD4] border border-[#0F766E]/30 hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
       >
         <Crown className="w-3.5 h-3.5" />
-        <span>Pro Active</span>
+        <span>{planLabel}</span>
+      </button>
+    );
+  }
+
+  if (billing.plan === 'free') {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full bg-[#F1F5F3] dark:bg-[#18202C] text-[#0F172A] dark:text-[#F1F5F9] border border-[#E4EBE7] dark:border-[#232D3B] hover:border-[#0F766E] transition-colors whitespace-nowrap shrink-0"
+      >
+        <Sparkles className="w-3.5 h-3.5 text-[#0F766E] dark:text-[#5EEAD4]" />
+        <span>Free Plan</span>
       </button>
     );
   }
@@ -76,6 +121,8 @@ export const TrialExpiryBanner: React.FC<TrialExpiryBannerProps> = ({
   if (!isBillingExpired(billing)) return null;
 
   const isCanceled = billing.plan === 'canceled';
+  const isOnHold = billing.status === 'on_hold';
+  const isRevoked = billing.status === 'revoked';
 
   return (
     <div
@@ -89,9 +136,13 @@ export const TrialExpiryBanner: React.FC<TrialExpiryBannerProps> = ({
         </div>
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
-            {isCanceled
+            {isRevoked
+              ? 'Your GharKhata subscription was refunded or revoked'
+              : isOnHold
+              ? 'Your GharKhata subscription is on hold'
+              : isCanceled
               ? 'Your GharKhata Pro subscription is canceled'
-              : 'Your 30-day free trial has ended'}
+              : 'Your 7-day free trial has ended'}
           </h2>
           <p className="text-xs sm:text-sm text-[#475569] dark:text-[#CBD5E1] mt-0.5 leading-relaxed">
             Your family ledger stays safe and readable. Upgrade anytime to continue with full Pro

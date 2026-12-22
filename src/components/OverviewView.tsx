@@ -16,6 +16,7 @@ import {
   Car,
   ChevronLeft,
   ChevronRight,
+  FileText,
   Gift,
   GraduationCap,
   HeartPulse,
@@ -67,6 +68,7 @@ interface OverviewViewProps {
   onDeleteTx: (txId: string) => Promise<void>;
   onSeedDemo: () => Promise<void>;
   onClearDemo: () => Promise<void>;
+  onOpenReport?: () => void;
   seeding: boolean;
 }
 
@@ -126,6 +128,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onDeleteTx,
   onSeedDemo,
   onClearDemo,
+  onOpenReport,
   seeding,
 }) => {
   const hasSampleData = useMemo(
@@ -233,26 +236,38 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 bg-white dark:bg-[#121821] border border-[#E4EBE7] dark:border-[#232D3B] rounded-2xl fintech-card">
-          <button
-            type="button"
-            onClick={() => onChangeMonth(shiftMonthKey(monthKey, -1))}
-            aria-label="Previous month"
-            className="p-2 rounded-xl text-[#475569] dark:text-[#CBD5E1] hover:bg-[#F1F5F3] dark:hover:bg-[#18202C] transition-colors"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <span className="px-3 text-sm font-medium text-[#0F172A] dark:text-[#F1F5F9] whitespace-nowrap">
-            {formatMonthLabel(monthKey)}
-          </span>
-          <button
-            type="button"
-            onClick={() => onChangeMonth(shiftMonthKey(monthKey, 1))}
-            aria-label="Next month"
-            className="p-2 rounded-xl text-[#475569] dark:text-[#CBD5E1] hover:bg-[#F1F5F3] dark:hover:bg-[#18202C] transition-colors"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {onOpenReport && (
+            <button
+              type="button"
+              onClick={onOpenReport}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-white dark:bg-[#121821] border border-[#E4EBE7] dark:border-[#232D3B] hover:border-[#0F766E] text-[#0F172A] dark:text-[#F1F5F9] rounded-2xl fintech-card transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5 text-[#0F766E] dark:text-[#5EEAD4]" />
+              PDF & WhatsApp
+            </button>
+          )}
+          <div className="inline-flex items-center gap-1 p-1 bg-white dark:bg-[#121821] border border-[#E4EBE7] dark:border-[#232D3B] rounded-2xl fintech-card">
+            <button
+              type="button"
+              onClick={() => onChangeMonth(shiftMonthKey(monthKey, -1))}
+              aria-label="Previous month"
+              className="p-2 rounded-xl text-[#475569] dark:text-[#CBD5E1] hover:bg-[#F1F5F3] dark:hover:bg-[#18202C] transition-colors"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="px-3 text-sm font-medium text-[#0F172A] dark:text-[#F1F5F9] whitespace-nowrap">
+              {formatMonthLabel(monthKey)}
+            </span>
+            <button
+              type="button"
+              onClick={() => onChangeMonth(shiftMonthKey(monthKey, 1))}
+              aria-label="Next month"
+              className="p-2 rounded-xl text-[#475569] dark:text-[#CBD5E1] hover:bg-[#F1F5F3] dark:hover:bg-[#18202C] transition-colors"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
 

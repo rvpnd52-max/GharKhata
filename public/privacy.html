@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — GharKhata</title>
+    <meta name="description" content="Privacy Policy for GharKhata — Family Expense Tracker." />
+    <meta name="theme-color" content="#0F766E" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #f8faf8;
+        color: #0f172a;
+        line-height: 1.65;
+      }
+      .wrap {
+        max-width: 780px;
+        margin: 0 auto;
+        padding: 40px 20px 64px;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid #e4ebe7;
+        padding-bottom: 18px;
+        margin-bottom: 28px;
+      }
+      a { color: #0f766e; text-decoration: none; font-weight: 600; }
+      a:hover { text-decoration: underline; }
+      .card {
+        background: #ffffff;
+        border: 1px solid #e4ebe7;
+        border-radius: 16px;
+        padding: 28px;
+      }
+      h1 { margin: 0 0 6px; font-size: 28px; line-height: 1.2; }
+      h2 { margin-top: 26px; font-size: 18px; color: #0f172a; }
+      .meta { color: #64748b; font-size: 13px; margin-bottom: 20px; }
+      ul { padding-left: 20px; }
+      li { margin-bottom: 6px; }
+      footer {
+        margin-top: 28px;
+        font-size: 13px;
+        color: #64748b;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <a href="/">GharKhata</a>
+        <a href="/">← Back to App</a>
+      </header>
+      <main class="card">
+        <h1>Privacy Policy</h1>
+        <p class="meta">Effective Date: December 2026 · GharKhata — Family Expense Tracker</p>
+
+        <p>
+          GharKhata helps families record shared household income, expenses, budgets, savings goals,
+          domestic help attendance, recurring bills, and appliance warranties. This policy explains what
+          information we collect, how we use it, and your privacy controls.
+        </p>
+
+        <h2>1. Information We Collect</h2>
+        <ul>
+          <li><strong>Account Information:</strong> When you sign in with Google, we receive your name, email address, and profile identifier (via Google Firebase Authentication) to authenticate your account and link you to your households.</li>
+          <li><strong>Household Financial Entries:</strong> Expenses, income, categories, notes, payment modes, budgets, savings goals, bills, warranties, and domestic help muster records that you choose to enter.</li>
+          <li><strong>Private Entries:</strong> Transactions marked <em>Private (Only Me)</em> are stored strictly under your user account (<code>users/{uid}/privateTransactions</code>) and are never visible to other household members.</li>
+          <li><strong>Browser Local Storage:</strong> We store lightweight preferences locally in your browser (dark/light theme choice and install-banner dismissal state).</li>
+          <li><strong>Optional Features:</strong> Voice expense input uses your browser&apos;s speech recognition. Pasted SMS/UPI text parsing runs <strong>100% locally in your browser</strong> and is not uploaded to our servers. Receipt OCR photos and budget summaries are sent over HTTPS to our server (processed via Google Gemini API) <em>only</em> when you explicitly tap Scan Receipt or Analyze Budget.</li>
+          <li><strong>Subscription Verification:</strong> On Android, Google Play purchase tokens and subscription states are verified server-side via the Google Play Developer API. Only SHA-256 hashes of purchase tokens are retained for duplicate-prevention. We never collect or store card, bank, or UPI credentials.</li>
+        </ul>
+
+        <h2>2. How We Use Information</h2>
+        <ul>
+          <li>Provide real-time household sync, monthly budgets, printable/PDF reports, WhatsApp share summaries, and CSV/JSON exports.</li>
+          <li>Enforce household role permissions (Owner, Admin, Member) and private transaction isolation.</li>
+          <li>Verify eligible 7-day free trials and auto-renewing annual subscriptions on Google Play.</li>
+          <li>Protect the service against abuse, unauthorized access, and duplicate entitlement claims.</li>
+        </ul>
+
+        <h2>3. Data Sharing &amp; Third-Party Services</h2>
+        <p>
+          We do not sell your personal or financial data. Third-party services used to operate GharKhata are:
+        </p>
+        <ul>
+          <li><strong>Google Firebase (Authentication &amp; Cloud Firestore):</strong> Sign-in, database storage, and real-time sync.</li>
+          <li><strong>Google Fonts:</strong> Web typography stylesheets loaded for display clarity.</li>
+          <li><strong>Google Gemini API:</strong> Optional server-side receipt OCR extraction and budget tips when explicitly triggered by you.</li>
+          <li><strong>Google Play Billing &amp; Developer API:</strong> Android subscription checkout and server-side purchase verification (when enabled).</li>
+        </ul>
+        <p>All network communication uses HTTPS encryption in transit.</p>
+
+        <h2>4. Data Export & Deletion</h2>
+        <p>
+          You can export your ledger anytime as CSV or JSON from inside the app. To leave a household, delete
+          entries, or request full account and data deletion, see our
+          <a href="/delete-account.html">Account &amp; Data Deletion</a> page.
+        </p>
+
+        <h2>5. Children&apos;s Privacy</h2>
+        <p>
+          GharKhata is intended for household adults managing family finances and is not directed to children under 13.
+        </p>
+
+        <h2>6. Changes to This Policy</h2>
+        <p>
+          We may update this Privacy Policy as features evolve. Material changes will be reflected by updating
+          the effective date at the top of this page.
+        </p>
+      </main>
+      <footer>
+        <a href="/terms.html">Terms of Service</a>
+        <a href="/delete-account.html">Account &amp; Data Deletion</a>
+        <a href="/">Open GharKhata</a>
+      </footer>
+    </div>
+  </body>
+</html>

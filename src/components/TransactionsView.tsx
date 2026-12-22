@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Pencil, Search, Trash2 } from 'lucide-react';
+import { Download, FileText, Lock, Pencil, Search, Trash2 } from 'lucide-react';
 import {
   CurrencyCode,
   exportTransactionsCsv,
@@ -18,6 +18,7 @@ interface TransactionsViewProps {
   onEdit: (tx: TransactionItem) => void;
   onDelete: (txId: string) => Promise<void>;
   onAddEntry: () => void;
+  onOpenReport?: () => void;
 }
 
 export const TransactionsView: React.FC<TransactionsViewProps> = ({
@@ -28,9 +29,11 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   onEdit,
   onDelete,
   onAddEntry,
+  onOpenReport,
 }) => {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'expense' | 'income'>('all');
+  const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'shared' | 'private'>('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [modeFilter, setModeFilter] = useState('all');
   const [memberFilter, setMemberFilter] = useState('all');
@@ -44,6 +47,8 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     const q = search.trim().toLowerCase();
     return transactions.filter((t) => {
       if (typeFilter !== 'all' && t.type !== typeFilter) return false;
+      const vis = t.visibility === 'private' ? 'private' : 'shared';
+      if (visibilityFilter !== 'all' && vis !== visibilityFilter) return false;
       if (categoryFilter !== 'all' && t.category !== categoryFilter) return false;
       if (modeFilter !== 'all' && t.paymentMode !== modeFilter) return false;
       if (memberFilter !== 'all' && t.memberId !== memberFilter) return false;
@@ -53,7 +58,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
       }
       return true;
     });
-  }, [transactions, search, typeFilter, categoryFilter, modeFilter, memberFilter]);
+  }, [transactions, search, typeFilter, visibilityFilter, categoryFilter, modeFilter, memberFilter]);
 
   const summary = useMemo(() => {
     let inc = 0;
@@ -76,15 +81,27 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
             {filtered.length} entries · In {formatMoney(summary.inc, currency)} · Out {formatMoney(summary.exp, currency)}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => exportTransactionsCsv(filtered, householdName)}
-          disabled={filtered.length === 0}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-white dark:bg-[#121821] border border-[#E4EBE7] dark:border-[#232D3B] hover:border-[#0F766E] text-[#0F172A] dark:text-[#F1F5F9] rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
-        >
-          <Download className="w-4 h-4" />
-          Export CSV
-        </button>
+        <div className="flex items-center gap-2.5">
+          {onOpenReport && (
+            <button
+              type="button"
+              onClick={onOpenReport}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-[#0F766E] hover:bg-[#0D645E] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#042F2E] rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-4 h-4" />
+              PDF & WhatsApp
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => exportTransactionsCsv(filtered, householdName)}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-white dark:bg-[#121821] border border-[#E4EBE7] dark:border-[#232D3B] hover:border-[#0F766E] text-[#0F172A] dark:text-[#F1F5F9] rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+          >
+            <Download className="w-4 h-4" />
+            Export CSV
+          </button>
+        </div>
       </div>
 
       {/* Filter toolbar */}
@@ -110,6 +127,23 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 className={`px-3 py-1.5 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap ${
                   typeFilter === val
                     ? 'bg-white dark:bg-[#121821] text-[#0F172A] dark:text-[#F1F5F9] shadow-xs'
+                    : 'text-[#64748B] hover:text-[#0F172A] dark:hover:text-[#F1F5F9]'
+                }`}
+              >
+                {val}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex items-center gap-0.5 p-0.5 bg-[#F1F5F3] dark:bg-[#18202C] rounded-lg">
+            {(['all', 'shared', 'private'] as const).map((val) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setVisibilityFilter(val)}
+                className={`px-2.5 py-1.5 text-xs font-medium rounded-md capitalize transition-colors whitespace-nowrap ${
+                  visibilityFilter === val
+                    ? 'bg-[#0F172A] text-[#5EEAD4] dark:bg-[#14B8A6] dark:text-[#042F2E] shadow-xs'
                     : 'text-[#64748B] hover:text-[#0F172A] dark:hover:text-[#F1F5F9]'
                 }`}
               >
@@ -198,9 +232,17 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                       {formatShortDate(t.date)}
                     </td>
                     <td className="px-5 py-3.5">
-                      <p className="font-medium text-[#0F172A] dark:text-[#F1F5F9]">
-                        {t.note || t.category}
-                      </p>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="font-medium text-[#0F172A] dark:text-[#F1F5F9]">
+                          {t.note || t.category}
+                        </p>
+                        {t.visibility === 'private' && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#0F172A] dark:bg-[#1E293B] text-[#5EEAD4]">
+                            <Lock className="w-2.5 h-2.5" />
+                            Private
+                          </span>
+                        )}
+                      </div>
                       <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-0.5">
                         {t.type === 'income' ? 'Income' : 'Expense'} · {t.paymentMode}
                         {t.receiptRef ? ` · Ref: ${t.receiptRef}` : ''}

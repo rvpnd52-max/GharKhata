@@ -1,16 +1,145 @@
-export type CurrencyCode = 'INR' | 'USD' | 'EUR' | 'GBP' | 'AED';
-export type LanguageCode = 'en' | 'hi';
+export type CurrencyCode =
+  | 'INR'
+  | 'USD'
+  | 'EUR'
+  | 'GBP'
+  | 'AED'
+  | 'SGD'
+  | 'AUD'
+  | 'CAD'
+  | 'JPY'
+  | 'SAR'
+  | 'MYR'
+  | 'BDT';
+export type LanguageCode = 'en' | 'hi' | 'es' | 'fr';
 export type TransactionType = 'expense' | 'income';
+export type TransactionVisibility = 'shared' | 'private';
 export type PaymentMode = 'UPI' | 'Cash' | 'Card' | 'Bank' | 'Other';
 export type GoalTheme = 'travel' | 'home' | 'emergency' | 'education' | 'festival';
 export type AttendanceCode = 'P' | 'A' | 'H' | 'E';
+export type HouseholdRole = 'owner' | 'admin' | 'member';
 
-export type SubscriptionPlan = 'trial' | 'active' | 'expired' | 'canceled';
+export const FAMILY_PRO_MAX_MEMBERS = 8;
+export const FREE_PLAN_MAX_MEMBERS = 2;
+export const FREE_TRIAL_DAYS = 7;
+
+export type SubscriptionPlan =
+  | 'trial'
+  | 'free'
+  | 'active'
+  | 'premium'
+  | 'family_pro'
+  | 'expired'
+  | 'canceled';
+
+export type BillingLifecycleStatus =
+  | 'trial'
+  | 'free'
+  | 'active'
+  | 'grace_period'
+  | 'canceled_active'
+  | 'pending'
+  | 'on_hold'
+  | 'canceled'
+  | 'expired'
+  | 'revoked'
+  | 'unknown';
+
+export type RenewalStatus = 'auto_renewing' | 'non_renewing' | 'canceled' | 'paused' | 'expired' | 'pending' | 'unknown';
+export type VerificationSource = 'google_play_api_v3' | 'google_play_rtdn' | 'web_webhook' | 'none';
 
 export interface BillingState {
   plan: SubscriptionPlan;
   trialEndsAtMs: number;
   subscriptionId: string;
+  status?: BillingLifecycleStatus;
+  productId?: string | null;
+  basePlanId?: string | null;
+  offerId?: string | null;
+  isTrial?: boolean;
+  hasUsedFreeTrial?: boolean;
+  trialEligible?: boolean;
+  startTimeMs?: number | null;
+  expiryTimeMs?: number | null;
+  renewalStatus?: RenewalStatus;
+  autoRenewEnabled?: boolean;
+  lastVerifiedAtMs?: number | null;
+  verificationSource?: VerificationSource;
+  householdId?: string | null;
+}
+
+export interface PlanEntitlements {
+  maxMembers: number;
+  maxHomes: number;
+  unlimitedTracking: boolean;
+  advancedBudgets: boolean;
+  savingsGoals: boolean;
+  billsWarranties: boolean;
+  aiBudgetCoach: boolean;
+  voiceAndOcr: boolean;
+  advancedReports: boolean;
+  familyExpenseReports: boolean;
+  familyRolePermissions: boolean;
+  domesticHelpMuster: boolean;
+}
+
+export interface PlanCatalogItem {
+  id: 'free' | 'premium' | 'family_pro';
+  name: string;
+  productId: string | null;
+  interval: 'month' | 'year' | 'forever';
+  trialDays?: number;
+  trialPeriod?: string | null;
+  proposedBasePlanId?: string | null;
+  proposedTrialOfferId?: string | null;
+  maxMembers: number;
+  maxHomes: number;
+  prices: Record<string, number>;
+  features: string[];
+  highlighted?: boolean;
+}
+
+export interface PlayBillingOfferEligibility {
+  productId: string;
+  eligibleForFreeTrial: boolean;
+  trialPeriod?: string | null;
+  trialOfferId?: string | null;
+  formattedRecurringPrice?: string | null;
+  basePlanId?: string | null;
+}
+
+export interface PlayBillingBridgeResult {
+  ok: boolean;
+  status?: 'purchased' | 'pending' | 'canceled' | 'error';
+  productId?: string;
+  offerId?: string;
+  purchaseToken?: string;
+  packageName?: string;
+  message?: string;
+}
+
+export interface PlayBillingRestoreItem {
+  productId: string;
+  purchaseToken: string;
+}
+
+export interface GharKhataPlayBillingBridge {
+  isAvailable(): boolean;
+  getPackageName?(): string;
+  getOfferEligibility?(productId: string): Promise<PlayBillingOfferEligibility | null>;
+  purchaseSubscription(
+    productId: string,
+    obfuscatedAccountIdHash: string,
+    offerId?: string
+  ): Promise<PlayBillingBridgeResult>;
+  queryActiveSubscriptions(): Promise<PlayBillingRestoreItem[]>;
+  openManageSubscriptions?(productId?: string): void;
+}
+
+declare global {
+  interface Window {
+    GharKhataPlayBilling?: GharKhataPlayBillingBridge;
+  }
 }
 
 export interface UserProfile {
@@ -29,7 +158,7 @@ export interface UserProfile {
 export interface HouseholdRef {
   householdId: string;
   name: string;
-  role: 'owner' | 'member';
+  role: HouseholdRole;
 }
 
 export interface Household {
@@ -37,6 +166,8 @@ export interface Household {
   name: string;
   currency: CurrencyCode;
   monthlyBudget: number;
+  maxMembers?: number;
+  memberCount?: number;
   ownerId: string;
   inviteCode: string;
 }
@@ -44,7 +175,7 @@ export interface Household {
 export interface HouseholdMember {
   uid: string;
   displayName: string;
-  role: 'owner' | 'member';
+  role: HouseholdRole;
 }
 
 export interface TransactionItem {
@@ -59,6 +190,7 @@ export interface TransactionItem {
   memberId: string;
   memberName: string;
   receiptRef?: string;
+  visibility?: TransactionVisibility;
   createdBy: string;
 }
 
@@ -116,11 +248,18 @@ export type AppView =
   | 'family';
 
 export const CURRENCY_META: Record<CurrencyCode, { symbol: string; locale: string; label: string }> = {
-  INR: { symbol: '₹', locale: 'en-IN', label: 'INR (₹)' },
-  USD: { symbol: '$', locale: 'en-US', label: 'USD ($)' },
-  EUR: { symbol: '€', locale: 'en-IE', label: 'EUR (€)' },
-  GBP: { symbol: '£', locale: 'en-GB', label: 'GBP (£)' },
-  AED: { symbol: 'AED ', locale: 'en-AE', label: 'AED' },
+  INR: { symbol: '₹', locale: 'en-IN', label: 'INR (₹) · India' },
+  USD: { symbol: '$', locale: 'en-US', label: 'USD ($) · United States' },
+  EUR: { symbol: '€', locale: 'en-IE', label: 'EUR (€) · Europe' },
+  GBP: { symbol: '£', locale: 'en-GB', label: 'GBP (£) · United Kingdom' },
+  AED: { symbol: 'AED ', locale: 'en-AE', label: 'AED · UAE' },
+  SGD: { symbol: 'S$', locale: 'en-SG', label: 'SGD (S$) · Singapore' },
+  AUD: { symbol: 'A$', locale: 'en-AU', label: 'AUD (A$) · Australia' },
+  CAD: { symbol: 'C$', locale: 'en-CA', label: 'CAD (C$) · Canada' },
+  JPY: { symbol: '¥', locale: 'ja-JP', label: 'JPY (¥) · Japan' },
+  SAR: { symbol: 'SAR ', locale: 'en-SA', label: 'SAR · Saudi Arabia' },
+  MYR: { symbol: 'RM ', locale: 'en-MY', label: 'MYR (RM) · Malaysia' },
+  BDT: { symbol: '৳', locale: 'en-BD', label: 'BDT (৳) · Bangladesh' },
 };
 
 export const EXPENSE_CATEGORIES = [
@@ -322,7 +461,7 @@ export function parseVoiceExpense(raw: string): {
   let category = type === 'income' ? 'Salary' : 'Other';
   if (type === 'expense') {
     if (/(milk|doodh|sabzi|veg|fruit|paneer)/.test(low)) category = 'Vegetables & Milk';
-    else if (/(grocery|ration|kirana|atta|rice|dal|oil)/.test(low)) category = 'Groceries';
+    else if (/(grocer(?:y|ies)|ration|kirana|atta|rice|dal|oil)/.test(low)) category = 'Groceries';
     else if (/(bill|electric|bijli|wifi|water|gas|recharge)/.test(low)) category = 'Bills & Utilities';
     else if (/(rent|kiraya|maintenance)/.test(low)) category = 'Rent & Maintenance';
     else if (/(maid|cook|driver|didi|bhaiya|staff)/.test(low)) category = 'Domestic Help';
@@ -366,11 +505,96 @@ export function getTrialDaysLeft(trialEndsAtMs: number, nowMs = Date.now()): num
   return Math.max(0, Math.ceil((trialEndsAtMs - nowMs) / (1000 * 60 * 60 * 24)));
 }
 
+export function isPaidPlan(plan: SubscriptionPlan): boolean {
+  return plan === 'active' || plan === 'premium' || plan === 'family_pro';
+}
+
 export function isBillingExpired(billing: BillingState, nowMs = Date.now()): boolean {
-  if (billing.plan === 'active') return false;
+  if (billing.status === 'grace_period' || billing.status === 'canceled_active') {
+    return false;
+  }
+  if (billing.status === 'on_hold' || billing.status === 'revoked') {
+    return true;
+  }
+  if (isPaidPlan(billing.plan)) {
+    if (typeof billing.expiryTimeMs === 'number' && Number.isFinite(billing.expiryTimeMs)) {
+      return nowMs >= billing.expiryTimeMs;
+    }
+    return false;
+  }
   if (billing.plan === 'expired' || billing.plan === 'canceled') return true;
+  if (billing.plan === 'free') return false;
   return nowMs >= billing.trialEndsAtMs;
 }
+
+export function getPlanEntitlements(plan: SubscriptionPlan): PlanEntitlements {
+  if (plan === 'family_pro' || plan === 'active' || plan === 'trial') {
+    return {
+      maxMembers: FAMILY_PRO_MAX_MEMBERS,
+      maxHomes: 10,
+      unlimitedTracking: true,
+      advancedBudgets: true,
+      savingsGoals: true,
+      billsWarranties: true,
+      aiBudgetCoach: true,
+      voiceAndOcr: true,
+      advancedReports: true,
+      familyExpenseReports: true,
+      familyRolePermissions: true,
+      domesticHelpMuster: true,
+    };
+  }
+  if (plan === 'premium') {
+    return {
+      maxMembers: 4,
+      maxHomes: 2,
+      unlimitedTracking: true,
+      advancedBudgets: true,
+      savingsGoals: true,
+      billsWarranties: true,
+      aiBudgetCoach: true,
+      voiceAndOcr: true,
+      advancedReports: true,
+      familyExpenseReports: false,
+      familyRolePermissions: false,
+      domesticHelpMuster: false,
+    };
+  }
+  return {
+    maxMembers: FREE_PLAN_MAX_MEMBERS,
+    maxHomes: 1,
+    unlimitedTracking: false,
+    advancedBudgets: false,
+    savingsGoals: false,
+    billsWarranties: false,
+    aiBudgetCoach: false,
+    voiceAndOcr: false,
+    advancedReports: false,
+    familyExpenseReports: false,
+    familyRolePermissions: false,
+    domesticHelpMuster: false,
+  };
+}
+
+export const PLAN_COMPARISON_ROWS: Array<{
+  label: string;
+  free: string | boolean;
+  premium: string | boolean;
+  family_pro: string | boolean;
+}> = [
+  { label: 'Income & expense tracking', free: 'Basic', premium: 'Unlimited', family_pro: 'Unlimited' },
+  { label: 'Monthly reports', free: 'Basic', premium: 'Advanced', family_pro: 'Family + Advanced' },
+  { label: 'Households (homes)', free: '1 home', premium: '2 homes', family_pro: 'Up to 10' },
+  { label: 'Family members', free: 'Up to 2', premium: 'Up to 4', family_pro: `Up to ${FAMILY_PRO_MAX_MEMBERS}` },
+  { label: 'Advanced category budgets', free: false, premium: true, family_pro: true },
+  { label: 'Savings goals tracker', free: false, premium: true, family_pro: true },
+  { label: 'Bills & warranty vault', free: false, premium: true, family_pro: true },
+  { label: 'AI budget coach & receipt OCR', free: false, premium: true, family_pro: true },
+  { label: 'CSV & JSON data exports', free: true, premium: true, family_pro: true },
+  { label: 'Family member-wise reports', free: false, premium: false, family_pro: true },
+  { label: 'Owner / Admin / Member roles', free: false, premium: false, family_pro: true },
+  { label: 'Domestic help muster & payroll', free: false, premium: false, family_pro: true },
+];
 
 export function exportHouseholdJson(payload: {
   householdName: string;
@@ -397,6 +621,13 @@ export function exportHouseholdJson(payload: {
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+export const LANGUAGE_LABELS: Record<LanguageCode, string> = {
+  en: 'English (Global)',
+  hi: 'Hinglish (India)',
+  es: 'Español',
+  fr: 'Français',
+};
 
 export const UI_LABELS: Record<LanguageCode, Record<AppView | 'addEntry' | 'voiceEntry' | 'signOut' | 'income' | 'expense' | 'balance' | 'savingsRate', string>> = {
   en: {
@@ -430,5 +661,37 @@ export const UI_LABELS: Record<LanguageCode, Record<AppView | 'addEntry' | 'voic
     expense: 'Kharcha',
     balance: 'Bacha Balance',
     savingsRate: 'Bachat Dar',
+  },
+  es: {
+    overview: 'Resumen',
+    transactions: 'Libro',
+    budgets: 'Presupuestos',
+    goals: 'Metas',
+    staff: 'Personal',
+    bills: 'Facturas',
+    family: 'Familia y Hogares',
+    addEntry: 'Agregar',
+    voiceEntry: 'Voz',
+    signOut: 'Salir',
+    income: 'Ingresos',
+    expense: 'Gastos',
+    balance: 'Saldo Neto',
+    savingsRate: 'Tasa de Ahorro',
+  },
+  fr: {
+    overview: 'Aperçu',
+    transactions: 'Journal',
+    budgets: 'Budgets',
+    goals: 'Objectifs',
+    staff: 'Personnel',
+    bills: 'Factures',
+    family: 'Famille et Foyers',
+    addEntry: 'Ajouter',
+    voiceEntry: 'Voix',
+    signOut: 'Déconnexion',
+    income: 'Revenus',
+    expense: 'Dépenses',
+    balance: 'Solde Net',
+    savingsRate: "Taux d'épargne",
   },
 };

@@ -265,6 +265,9 @@ export const BillsWarrantiesView: React.FC<BillsWarrantiesViewProps> = ({
                       {tab === 'bill' ? `Due ${formatShortDate(b.dueDate)} · ${b.cycle}` : `Expires ${formatShortDate(b.dueDate)}`}
                       {' · '}
                       <span className={`font-medium ${dueColor}`}>{dueText}</span>
+                      {tab === 'bill' && b.lastPaidMonth ? (
+                        <span className="text-[#16A34A] dark:text-[#4ADE80]"> · Last paid {b.lastPaidMonth}</span>
+                      ) : null}
                     </p>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
@@ -285,6 +288,7 @@ export const BillsWarrantiesView: React.FC<BillsWarrantiesViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onPayAndLog(b)}
+                          title={b.cycle === 'once' ? 'Log expense and mark bill paid' : `Log expense and advance due date to next ${b.cycle} cycle`}
                           className="px-3 py-1.5 text-xs font-semibold bg-[#0F766E] hover:bg-[#0D645E] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#042F2E] rounded-lg whitespace-nowrap"
                         >
                           Pay & Log

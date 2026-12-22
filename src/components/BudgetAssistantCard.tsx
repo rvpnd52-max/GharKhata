@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { RefreshCw, Sparkles } from 'lucide-react';
 import { CurrencyCode, formatMonthLabel, TransactionItem } from '../types';
+import { getAuthHeaders } from '../firebase';
+import { apiUrl } from '../utils/api';
 
 interface BudgetAssistantCardProps {
   monthKey: string;
@@ -37,9 +39,9 @@ export const BudgetAssistantCard: React.FC<BudgetAssistantCardProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const resp = await fetch('/api/ai/analyze', {
+      const resp = await fetch(apiUrl('/api/ai/analyze'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getAuthHeaders(),
         body: JSON.stringify({
           monthLabel: formatMonthLabel(monthKey),
           currency,

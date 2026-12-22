@@ -1,12 +1,43 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+import devFirebaseConfig from 'virtual:firebase-dev-config';
+import {
+  assertFirebaseProjectMatch,
+  resolveFirebaseRuntimeConfig,
+} from './utils/firebaseConfig';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const resolvedFirebase = resolveFirebaseRuntimeConfig(import.meta.env, devFirebaseConfig);
+
+const app = initializeApp(resolvedFirebase.config);
+export const db = getFirestore(app, resolvedFirebase.databaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+// Ensure Firebase Auth and Firestore always initialize against the exact same project.
+assertFirebaseProjectMatch(
+  auth.app.options.projectId,
+  db.app.options.projectId,
+  resolvedFirebase.projectId
+);
+
+export const firebaseEnvironment = resolvedFirebase.environment;
+export const firebaseProjectId = resolvedFirebase.projectId;
+export const firebaseDatabaseId = resolvedFirebase.databaseId;
+
+export async function getAuthHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const user = auth.currentUser;
+  if (user) {
+    try {
+      const token = await user.getIdToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    } catch {
+      // Leave unauthenticated header absent; server will reject protected endpoints with 401
+    }
+  }
+  return headers;
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -22,15 +53,9 @@ export interface FirestoreErrorInfo {
   operationType: OperationType;
   path: string | null;
   authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
+    isSignedIn: boolean;
+    emailVerified: boolean;
+    isAnonymous: boolean;
   };
 }
 
@@ -39,28 +64,32 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  const currentUser = auth.currentUser;
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const safeMessage = rawMessage.replace(
+    /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
+    '[redacted-email]'
+  );
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: safeMessage,
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((p) => ({
-          providerId: p.providerId,
-          email: p.email,
-        })) || [],
+      isSignedIn: Boolean(currentUser),
+      emailVerified: Boolean(currentUser?.emailVerified),
+      isAnonymous: Boolean(currentUser?.isAnonymous),
     },
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.error('Firestore Error:', JSON.stringify(errInfo));
+  const out = new Error(safeMessage) as Error & { code?: string };
+  if (typeof (error as { code?: unknown })?.code === 'string') {
+    out.code = (error as { code: string }).code;
+  }
+  throw out;
 }
 
 export async function testConnection(): Promise<void> {
+  if (!auth.currentUser) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -69,5 +98,3 @@ export async function testConnection(): Promise<void> {
     }
   }
 }
-
-testConnection();

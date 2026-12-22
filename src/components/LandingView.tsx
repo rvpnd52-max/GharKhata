@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowRight, BarChart3, CalendarCheck, ShieldCheck, Users } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LandingViewProps {
   onSignIn: () => Promise<void>;
@@ -34,14 +35,17 @@ export const LandingView: React.FC<LandingViewProps> = ({ onSignIn, signingIn, a
             Savings Goals
           </a>
         </nav>
-        <button
-          type="button"
-          onClick={onSignIn}
-          disabled={signingIn}
-          className="px-5 py-2.5 text-sm font-semibold bg-[#0F766E] hover:bg-[#0D645E] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#042F2E] rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
-        >
-          {signingIn ? 'Signing in...' : 'Sign In'}
-        </button>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <PWAInstallButton />
+          <button
+            type="button"
+            onClick={onSignIn}
+            disabled={signingIn}
+            className="px-5 py-2.5 text-sm font-semibold bg-[#0F766E] hover:bg-[#0D645E] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#042F2E] rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+          >
+            {signingIn ? 'Signing in...' : 'Sign In'}
+          </button>
+        </div>
       </header>
 
       {/* Main editorial split hero */}
@@ -144,7 +148,17 @@ export const LandingView: React.FC<LandingViewProps> = ({ onSignIn, signingIn, a
 
       <footer className="w-full max-w-[1280px] mx-auto px-6 md:px-10 py-6 border-t border-[#E4EBE7] dark:border-[#232D3B] flex flex-wrap items-center justify-between gap-4 text-xs text-[#64748B] dark:text-[#94A3B8]">
         <span>GharKhata · Shared Family Expense Tracker</span>
-        <span>Multi-home · Multi-currency · CSV Export</span>
+        <div className="flex flex-wrap items-center gap-4">
+          <a href="/privacy.html" className="hover:text-[#0F766E] dark:hover:text-[#5EEAD4] transition-colors">
+            Privacy Policy
+          </a>
+          <a href="/terms.html" className="hover:text-[#0F766E] dark:hover:text-[#5EEAD4] transition-colors">
+            Terms
+          </a>
+          <a href="/delete-account.html" className="hover:text-[#0F766E] dark:hover:text-[#5EEAD4] transition-colors">
+            Delete Account
+          </a>
+        </div>
       </footer>
     </div>
   );

@@ -1,0 +1,43 @@
+# Dependencies and build artifacts
+node_modules
+dist
+dev-dist
+dist-server
+coverage
+
+# Version control and OS files
+.git
+.gitignore
+.DS_Store
+*.log
+
+# Environment files and secrets (NEVER bake secrets into Docker images)
+.env*
+*service-account*.json
+*credentials*.json
+*.pem
+*.key
+*.p12
+
+# Firebase local/dev config & rules (Cloud Run must receive FIREBASE_PROJECT_ID via runtime env)
+firebase-applet-config.json
+firebase-blueprint.json
+firebase.json
+.firebaserc*
+firestore.rules
+DRAFT_firestore.rules
+security_spec.md
+
+# Frontend, tests, and documentation (served by Firebase Hosting or local dev only)
+src
+public
+tests
+docs
+index.html
+favicon.ico
+metadata.json
+tsconfig.json
+vite.config.ts
+eslint.config.js
+bun.lock
+*.md

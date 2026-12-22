@@ -9,10 +9,10 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "email": { "type": "string", "format": "email", "maxLength": 120 },
         "photoURL": { "type": "string", "maxLength": 500 },
-        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP", "AED"] },
-        "language": { "type": "string", "enum": ["en", "hi"] },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP", "AED", "SGD", "AUD", "CAD", "JPY", "SAR", "MYR", "BDT"] },
+        "language": { "type": "string", "enum": ["en", "hi", "es", "fr"] },
         "activeHouseholdId": { "type": "string", "maxLength": 128 },
-        "plan": { "type": "string", "enum": ["trial", "active", "expired", "canceled"] },
+        "plan": { "type": "string", "enum": ["trial", "free", "active", "premium", "family_pro", "expired", "canceled"] },
         "trialEndsAt": { "type": "string", "format": "date-time" },
         "subscriptionId": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -27,7 +27,7 @@
       "properties": {
         "householdId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 60 },
-        "role": { "type": "string", "enum": ["owner", "member"] },
+        "role": { "type": "string", "enum": ["owner", "admin", "member"] },
         "joinedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["householdId", "name", "role", "joinedAt"]
@@ -38,8 +38,11 @@
       "type": "object",
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 60 },
-        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP", "AED"] },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP", "AED", "SGD", "AUD", "CAD", "JPY", "SAR", "MYR", "BDT"] },
         "monthlyBudget": { "type": "number" },
+        "maxMembers": { "type": "number" },
+        "memberCount": { "type": "number" },
+        "lastRemovedMemberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "inviteCode": { "type": "string", "minLength": 6, "maxLength": 12, "pattern": "^[A-Z0-9]{6,12}$" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -55,6 +58,7 @@
         "householdId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "householdName": { "type": "string", "minLength": 1, "maxLength": 60 },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enforcesMemberCap": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["householdId", "householdName", "ownerId", "createdAt"]
@@ -66,7 +70,7 @@
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "role": { "type": "string", "enum": ["owner", "member"] },
+        "role": { "type": "string", "enum": ["owner", "admin", "member"] },
         "inviteCode": { "type": "string", "maxLength": 12 },
         "joinedAt": { "type": "string", "format": "date-time" }
       },
@@ -170,6 +174,56 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "kind", "category", "amount", "dueDate", "cycle", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SubscriptionEntitlement": {
+      "title": "SubscriptionEntitlement",
+      "description": "Server-verified subscription entitlement record. Read-only to owning user; writes restricted strictly to backend Admin SDK.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "householdId": { "type": "string", "maxLength": 128 },
+        "platform": { "type": "string", "enum": ["android_google_play"] },
+        "productId": { "type": "string", "enum": ["gharkhata_premium_annual", "gharkhata_family_pro_annual"] },
+        "basePlanId": { "type": "string", "maxLength": 80 },
+        "offerId": { "type": "string", "maxLength": 80 },
+        "plan": { "type": "string", "enum": ["free", "premium", "family_pro", "expired", "canceled"] },
+        "status": { "type": "string", "enum": ["active", "grace_period", "canceled_active", "pending", "on_hold", "canceled", "expired", "revoked", "unknown"] },
+        "isTrial": { "type": "boolean" },
+        "hasUsedFreeTrial": { "type": "boolean" },
+        "trialEndsAt": { "type": "string", "format": "date-time" },
+        "purchaseTokenHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "latestOrderId": { "type": "string", "maxLength": 120 },
+        "startDate": { "type": "string", "format": "date-time" },
+        "expiryDate": { "type": "string", "format": "date-time" },
+        "renewalStatus": { "type": "string", "enum": ["auto_renewing", "non_renewing", "canceled", "paused", "expired", "pending", "unknown"] },
+        "autoRenewEnabled": { "type": "boolean" },
+        "lastVerifiedAt": { "type": "string", "format": "date-time" },
+        "verificationSource": { "type": "string", "enum": ["google_play_api_v3", "google_play_rtdn", "web_webhook", "none"] },
+        "isTestPurchase": { "type": "boolean" }
+      },
+      "required": ["userId", "platform", "plan", "status", "isTrial", "hasUsedFreeTrial", "renewalStatus", "autoRenewEnabled", "lastVerifiedAt", "verificationSource"]
+    },
+    "BillingTokenLock": {
+      "title": "BillingTokenLock",
+      "description": "Server-only uniqueness lock mapping SHA-256 purchaseTokenHash to owning userId to block cross-account replay. Zero client access.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 80 },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "claimedAt"]
+    },
+    "BillingWebhookEvent": {
+      "title": "BillingWebhookEvent",
+      "description": "Server-only RTDN/webhook idempotency ledger keyed by Pub/Sub messageId or gateway eventId. Zero client access.",
+      "type": "object",
+      "properties": {
+        "source": { "type": "string", "enum": ["google_play_rtdn", "web_webhook"] },
+        "notificationType": { "type": "number" },
+        "processedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["source", "processedAt"]
     }
   },
   "firestore": {
@@ -180,6 +234,10 @@
     "/users/{userId}/householdRefs/{householdId}": {
       "schema": { "$ref": "#/entities/HouseholdRef" },
       "description": "Private index of households joined by the user."
+    },
+    "/users/{userId}/privateTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Strictly private personal transactions visible only to the owning user."
     },
     "/invites/{inviteCode}": {
       "schema": { "$ref": "#/entities/InviteCode" },
@@ -216,6 +274,18 @@
     "/households/{householdId}/bills/{billId}": {
       "schema": { "$ref": "#/entities/BillItem" },
       "description": "Recurring bills and appliance warranty reminders."
+    },
+    "/subscriptions/{userId}": {
+      "schema": { "$ref": "#/entities/SubscriptionEntitlement" },
+      "description": "Durable server-verified subscription entitlements. Owner can read; zero client writes."
+    },
+    "/billingTokens/{tokenHash}": {
+      "schema": { "$ref": "#/entities/BillingTokenLock" },
+      "description": "Server-only purchase token hash ownership locks. Zero client access."
+    },
+    "/billingEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/BillingWebhookEvent" },
+      "description": "Server-only RTDN and webhook idempotency records. Zero client access."
     }
   }
 }

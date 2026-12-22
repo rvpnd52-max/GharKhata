@@ -2,17 +2,104 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+const PROD_FIREBASE_PROJECT_ID = 'gharkhata-production-f8d3b';
+const PROD_FIRESTORE_DATABASE_ID = '(default)';
+const REQUIRED_PROD_FIREBASE_KEYS = [
+  'VITE_FIREBASE_API_KEY',
+  'VITE_FIREBASE_AUTH_DOMAIN',
+  'VITE_FIREBASE_PROJECT_ID',
+  'VITE_FIREBASE_STORAGE_BUCKET',
+  'VITE_FIREBASE_MESSAGING_SENDER_ID',
+  'VITE_FIREBASE_APP_ID',
+] as const;
+
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const rawFirebaseEnv = (env.VITE_FIREBASE_ENV || '').trim().toLowerCase();
+  const isProdFirebase = rawFirebaseEnv === 'production';
+
+  if (rawFirebaseEnv !== '' && rawFirebaseEnv !== 'development' && rawFirebaseEnv !== 'production') {
+    throw new Error(
+      `Invalid VITE_FIREBASE_ENV="${rawFirebaseEnv}". Expected "development" or "production".`
+    );
+  }
+
   return {
     plugins: [
+      {
+        name: 'firebase-env-isolation',
+        resolveId(id: string) {
+          if (id === 'virtual:firebase-dev-config') {
+            return '\0virtual:firebase-dev-config';
+          }
+          return null;
+        },
+        load(id: string) {
+          if (id !== '\0virtual:firebase-dev-config') {
+            return null;
+          }
+          if (isProdFirebase) {
+            // Production builds MUST NEVER bundle the development firebase-applet-config.json
+            return 'export default null;';
+          }
+          const devCfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+          if (!fs.existsSync(devCfgPath)) {
+            return 'export default null;';
+          }
+          const devCfgJson = fs.readFileSync(devCfgPath, 'utf8');
+          return `export default ${devCfgJson};`;
+        },
+        buildStart() {
+          if (!isProdFirebase) return;
+          const isPlaceholder = (v: string) =>
+            !v || /^(REPLACE_WITH_|MY_|YOUR_|TODO|CHANGEME)/i.test(v) || /^<[^>]+>$/.test(v);
+          const missing = REQUIRED_PROD_FIREBASE_KEYS.filter((k) =>
+            isPlaceholder((env[k] || '').trim())
+          );
+          if (missing.length > 0) {
+            throw new Error(
+              `[Firebase Config] Cannot build production bundle. Missing or placeholder env vars: ${missing.join(', ')}`
+            );
+          }
+          const projId = (env.VITE_FIREBASE_PROJECT_ID || '').trim();
+          const dbId = (env.VITE_FIREBASE_DATABASE_ID || '').trim() || PROD_FIRESTORE_DATABASE_ID;
+          const devCfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+          if (fs.existsSync(devCfgPath)) {
+            const devCfg = JSON.parse(fs.readFileSync(devCfgPath, 'utf8')) as {
+              projectId?: string;
+              firestoreDatabaseId?: string;
+            };
+            if (projId === devCfg.projectId) {
+              throw new Error(
+                '[Firebase Config] Production build cannot use the development Firebase projectId.'
+              );
+            }
+            if (devCfg.firestoreDatabaseId && dbId === devCfg.firestoreDatabaseId) {
+              throw new Error(
+                '[Firebase Config] Production build cannot use the development Firestore databaseId.'
+              );
+            }
+          }
+          if (projId !== PROD_FIREBASE_PROJECT_ID) {
+            throw new Error(
+              `[Firebase Config] Expected production projectId "${PROD_FIREBASE_PROJECT_ID}", got "${projId}".`
+            );
+          }
+          if (dbId !== PROD_FIRESTORE_DATABASE_ID) {
+            throw new Error(
+              `[Firebase Config] Expected production Firestore databaseId "${PROD_FIRESTORE_DATABASE_ID}", got "${dbId}".`
+            );
+          }
+        },
+      },
       react(),
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg', 'offline.html'],
+        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg', 'offline.html', 'privacy.html', 'terms.html', 'delete-account.html'],
         manifest: {
           id: '/',
           name: 'GharKhata',
@@ -23,6 +110,7 @@ export default defineConfig(() => {
           display: 'standalone',
           start_url: '/',
           scope: '/',
+          categories: ['finance', 'lifestyle'],
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -45,10 +133,19 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/\.well-known\//,
+            /^\/privacy\.html$/,
+            /^\/terms\.html$/,
+            /^\/delete-account\.html$/,
+          ],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

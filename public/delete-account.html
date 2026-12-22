@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Account &amp; Data Deletion — GharKhata</title>
+    <meta name="description" content="How to delete your GharKhata account and household data." />
+    <meta name="theme-color" content="#0F766E" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #f8faf8;
+        color: #0f172a;
+        line-height: 1.65;
+      }
+      .wrap {
+        max-width: 780px;
+        margin: 0 auto;
+        padding: 40px 20px 64px;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid #e4ebe7;
+        padding-bottom: 18px;
+        margin-bottom: 28px;
+      }
+      a { color: #0f766e; text-decoration: none; font-weight: 600; }
+      a:hover { text-decoration: underline; }
+      .card {
+        background: #ffffff;
+        border: 1px solid #e4ebe7;
+        border-radius: 16px;
+        padding: 28px;
+      }
+      h1 { margin: 0 0 6px; font-size: 28px; line-height: 1.2; }
+      h2 { margin-top: 26px; font-size: 18px; color: #0f172a; }
+      .meta { color: #64748b; font-size: 13px; margin-bottom: 20px; }
+      ol, ul { padding-left: 20px; }
+      li { margin-bottom: 8px; }
+      .note {
+        margin-top: 20px;
+        padding: 14px 16px;
+        border-radius: 12px;
+        background: #e6f4f2;
+        color: #0f766e;
+        font-size: 14px;
+      }
+      footer {
+        margin-top: 28px;
+        font-size: 13px;
+        color: #64748b;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <a href="/">GharKhata</a>
+        <a href="/">← Back to App</a>
+      </header>
+      <main class="card">
+        <h1>Account &amp; Data Deletion</h1>
+        <p class="meta">GharKhata — Family Expense Tracker · Google Play Data Safety Information</p>
+
+        <p>
+          You are always in control of your GharKhata data. Before deleting any records or leaving a household,
+          we recommend exporting a backup via CSV or JSON from the app.
+        </p>
+
+        <h2>Delete Data Directly Inside GharKhata</h2>
+        <ol>
+          <li>Sign in to GharKhata with your Google account.</li>
+          <li><strong>Export a backup (optional):</strong> Open <em>Ledger</em> → <strong>Export CSV</strong>, or open the Upgrade / Plan screen to download a full JSON backup.</li>
+          <li><strong>Delete private entries at once:</strong> Open <em>Family</em> → <strong>Privacy &amp; Personal Data</strong> → <strong>Delete My Private Entries</strong>.</li>
+          <li><strong>Delete shared entries &amp; records:</strong> Use the delete (trash) icon next to any transaction, budget, goal, bill, warranty, or domestic help record you want removed.</li>
+          <li><strong>Leave a household:</strong> Open <em>Family</em> and choose to leave the household (owners can remove members first).</li>
+          <li><strong>Revoke Google Sign-In access:</strong> Visit <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google Account Permissions</a> and remove GharKhata.</li>
+        </ol>
+
+        <h2>Cancel Active Subscriptions First</h2>
+        <p>
+          Deleting data inside GharKhata does <strong>not</strong> automatically cancel an active Google Play
+          subscription. To avoid future charges, cancel inside Google Play Store:
+          <strong>Profile icon → Payments &amp; subscriptions → Subscriptions → GharKhata → Cancel subscription</strong>.
+        </p>
+
+        <h2>What Data Is Deleted vs. Retained</h2>
+        <ul>
+          <li><strong>Deleted immediately in-app:</strong> Your private transactions (<code>users/{uid}/privateTransactions</code>), and any shared household transactions, budgets, savings goals, bills, warranties, or domestic help records you remove.</li>
+          <li><strong>Shared household records:</strong> Entries created inside a shared household remain accessible to other members of that household unless deleted by an authorized member or owner.</li>
+          <li><strong>Core account profile record:</strong> Your top-level profile document (<code>users/{uid}</code>) is protected against direct client-side deletion by Firestore security rules. Complete removal of your profile document and authentication record is processed upon verified deletion request.</li>
+          <li><strong>Billing audit records:</strong> Minimal non-editable subscription verification metadata (no raw purchase tokens) may be retained solely to prevent duplicate free trials, detect fraud, or satisfy accounting/legal obligations.</li>
+        </ul>
+
+        <div class="note">
+          To request full removal of your <code>users/{uid}</code> profile and Google authentication record,
+          email the developer support contact published on GharKhata&apos;s Google Play Store listing from your
+          signed-in Google email address with subject <strong>&ldquo;GharKhata Account Deletion Request&rdquo;</strong>.
+        </div>
+      </main>
+      <footer>
+        <a href="/privacy.html">Privacy Policy</a>
+        <a href="/terms.html">Terms of Service</a>
+        <a href="/">Open GharKhata</a>
+      </footer>
+    </div>
+  </body>
+</html>

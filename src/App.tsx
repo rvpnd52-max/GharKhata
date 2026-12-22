@@ -21,6 +21,7 @@ import {
   Home,
   LayoutDashboard,
   List,
+  Lock,
   LogOut,
   Menu,
   Mic,
@@ -33,27 +34,35 @@ import {
   X,
 } from 'lucide-react';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
+import { isPermissionDeniedError } from './utils/validation';
 import {
   addBillItem,
   addGoal,
+  addPrivateTransaction,
   addStaffMember,
   addTransaction,
   clearSampleHouseholdData,
   contributeToGoal,
   createHousehold,
+  deleteAllPrivateTransactions,
   deleteBillItem,
   deleteBudget,
   deleteGoal,
+  deletePrivateTransaction,
   deleteStaffMember,
   deleteTransaction,
   ensureUserProfile,
   joinHouseholdByCode,
   markBillPaidAndLog,
   markTrialExpired,
+  regenerateInviteCode,
+  removeHouseholdMember,
   saveMusterSheet,
   seedStarterHouseholdData,
   toggleBillStatus,
   updateHouseholdBudget,
+  updateMemberRole,
+  updatePrivateTransaction,
   updateTransaction,
   updateUserPrefs,
   upsertBudget,
@@ -68,18 +77,24 @@ import {
   DomesticStaff,
   exportHouseholdJson,
   exportTransactionsCsv,
+  FAMILY_PRO_MAX_MEMBERS,
+  formatShortDate,
+  FREE_TRIAL_DAYS,
   getCurrentMonthKey,
+  getPlanEntitlements,
   getTodayStr,
   GoalTheme,
   Household,
   HouseholdMember,
   HouseholdRef,
+  HouseholdRole,
   LanguageCode,
   MusterSheet,
   PaymentMode,
   SavingsGoal,
   TransactionItem,
   TransactionType,
+  TransactionVisibility,
   UI_LABELS,
 } from './types';
 import { LandingView } from './components/LandingView';
@@ -95,6 +110,8 @@ import { IOSInstallHintBanner, PWAInstallButton } from './components/PWAInstallB
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { TrialExpiryBanner, TrialStatusBadge } from './components/BillingBanner';
 import { UpgradeModal } from './components/UpgradeModal';
+import { MonthlyReportModal } from './components/MonthlyReportModal';
+import { SoftLockBanner } from './components/SoftLockBanner';
 
 const NAV_ITEMS: { id: AppView; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'overview', icon: LayoutDashboard },
@@ -129,6 +146,7 @@ export default function App() {
 
   const [members, setMembers] = useState<HouseholdMember[]>([]);
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
+  const [privateTransactions, setPrivateTransactions] = useState<TransactionItem[]>([]);
   const [budgets, setBudgets] = useState<BudgetItem[]>([]);
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
   const [staff, setStaff] = useState<DomesticStaff[]>([]);
@@ -147,10 +165,11 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [billing, setBilling] = useState<BillingState>({
     plan: 'trial',
-    trialEndsAtMs: Date.now() + 30 * 24 * 60 * 60 * 1000,
+    trialEndsAtMs: Date.now() + FREE_TRIAL_DAYS * 24 * 60 * 60 * 1000,
     subscriptionId: '',
   });
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
 
   // Onboarding state when a user has 0 homes yet
   const [setupHomeName, setSetupHomeName] = useState('Main Home');
@@ -158,6 +177,9 @@ export default function App() {
   const [setupJoinCode, setSetupJoinCode] = useState('');
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupErr, setSetupErr] = useState<string | null>(null);
+  const [profileReady, setProfileReady] = useState(false);
+  const [profileSyncError, setProfileSyncError] = useState<'permission-denied' | 'generic' | null>(null);
+  const [profileRetryNonce, setProfileRetryNonce] = useState(0);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -187,10 +209,14 @@ export default function App() {
       setHouseholdRefs([]);
       setActiveHouseholdId(null);
       setHousehold(null);
+      setProfileReady(false);
+      setProfileSyncError(null);
       return;
     }
     let cancelled = false;
     setLoadingHomes(true);
+    setProfileReady(false);
+    setProfileSyncError(null);
     (async () => {
       try {
         const prefs = await ensureUserProfile(user);
@@ -208,7 +234,7 @@ export default function App() {
         const refs: HouseholdRef[] = snap.docs.map((d) => ({
           householdId: d.id,
           name: (d.data().name as string) || 'Home',
-          role: (d.data().role as 'owner' | 'member') || 'member',
+          role: (d.data().role as HouseholdRole) || 'member',
         }));
         setHouseholdRefs(refs);
         const preferred =
@@ -216,9 +242,10 @@ export default function App() {
           refs[0]?.householdId ||
           null;
         setActiveHouseholdId(preferred);
+        setProfileReady(true);
       } catch (err) {
         if (!cancelled) {
-          console.error(err);
+          setProfileSyncError(isPermissionDeniedError(err) ? 'permission-denied' : 'generic');
         }
       } finally {
         if (!cancelled) setLoadingHomes(false);
@@ -227,7 +254,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user]);
+  }, [authReady, user, profileRetryNonce]);
 
   // Real-time listeners for the active household (bounded with limit)
   const uid = user?.uid;
@@ -259,6 +286,8 @@ export default function App() {
               monthlyBudget: Number(d.monthlyBudget || 0),
               ownerId: (d.ownerId as string) || '',
               inviteCode: (d.inviteCode as string) || '',
+              maxMembers: Number(d.maxMembers || FAMILY_PRO_MAX_MEMBERS),
+              memberCount: typeof d.memberCount === 'number' ? d.memberCount : undefined,
             });
           }
         },
@@ -274,7 +303,7 @@ export default function App() {
             snap.docs.map((d) => ({
               uid: d.id,
               displayName: (d.data().displayName as string) || 'Member',
-              role: (d.data().role as 'owner' | 'member') || 'member',
+              role: (d.data().role as HouseholdRole) || 'member',
             }))
           );
         },
@@ -301,6 +330,7 @@ export default function App() {
                 memberId: (data.memberId as string) || '',
                 memberName: (data.memberName as string) || 'Member',
                 receiptRef: (data.receiptRef as string) || undefined,
+                visibility: 'shared' as TransactionVisibility,
                 createdBy: (data.createdBy as string) || '',
               };
             })
@@ -401,6 +431,48 @@ export default function App() {
     };
   }, [authReady, uid, activeHouseholdId]);
 
+  // Real-time listener for user-only private transactions (starts after profile sync succeeds)
+  useEffect(() => {
+    if (!authReady || !uid || !profileReady) {
+      setPrivateTransactions([]);
+      return;
+    }
+    const pPath = `users/${uid}/privateTransactions`;
+    const unsub = onSnapshot(
+      query(collection(db, pPath), orderBy('date', 'desc'), limit(100)),
+      (snap) => {
+        setPrivateTransactions(
+          snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              type: (data.type as TransactionType) || 'expense',
+              amount: Number(data.amount || 0),
+              category: (data.category as string) || 'Other',
+              note: (data.note as string) || '',
+              paymentMode: (data.paymentMode as PaymentMode) || 'UPI',
+              date: (data.date as string) || getTodayStr(),
+              monthKey: (data.monthKey as string) || getCurrentMonthKey(),
+              memberId: (data.memberId as string) || uid,
+              memberName: (data.memberName as string) || 'Me',
+              receiptRef: (data.receiptRef as string) || undefined,
+              visibility: 'private' as TransactionVisibility,
+              createdBy: (data.createdBy as string) || uid,
+            };
+          })
+        );
+      },
+      (err) => {
+        if (isPermissionDeniedError(err)) {
+          setProfileSyncError('permission-denied');
+          return;
+        }
+        console.warn('Could not sync private transactions.');
+      }
+    );
+    return unsub;
+  }, [authReady, uid, profileReady]);
+
   // Fetch muster sheets for visible month on demand (quota-efficient)
   useEffect(() => {
     if (!authReady || !uid || !activeHouseholdId || view !== 'staff' || staff.length === 0) return;
@@ -434,7 +506,30 @@ export default function App() {
   }, [authReady, uid, activeHouseholdId, view, monthKey, staff]);
 
   const labels = UI_LABELS[language];
+  const entitlements = useMemo(() => getPlanEntitlements(billing.plan), [billing.plan]);
+  const getLockedPlanLabel = useCallback(
+    (tabId: AppView): 'Premium' | 'Family Pro' | null => {
+      if (tabId === 'budgets' && !entitlements.advancedBudgets) return 'Premium';
+      if (tabId === 'goals' && !entitlements.savingsGoals) return 'Premium';
+      if (tabId === 'bills' && !entitlements.billsWarranties) return 'Premium';
+      if (tabId === 'staff' && !entitlements.domesticHelpMuster) return 'Family Pro';
+      return null;
+    },
+    [entitlements]
+  );
   const customCategories = useMemo(() => budgets.map((b) => b.category), [budgets]);
+  const allTransactions = useMemo(
+    () =>
+      [...transactions, ...privateTransactions].sort((a, b) =>
+        b.date.localeCompare(a.date)
+      ),
+    [transactions, privateTransactions]
+  );
+  const currentUserRole: HouseholdRole = useMemo(() => {
+    if (!user) return 'member';
+    if (household && household.ownerId === user.uid) return 'owner';
+    return members.find((m) => m.uid === user.uid)?.role || 'member';
+  }, [household, members, user]);
   const currentMemberName = useMemo(() => {
     if (!user) return 'Member';
     return (
@@ -464,7 +559,7 @@ export default function App() {
       snap.docs.map((d) => ({
         householdId: d.id,
         name: (d.data().name as string) || 'Home',
-        role: (d.data().role as 'owner' | 'member') || 'member',
+        role: (d.data().role as HouseholdRole) || 'member',
       }))
     );
     setActiveHouseholdId(newHouseholdId);
@@ -518,6 +613,47 @@ export default function App() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F8FAF8] dark:bg-[#0B0F14]">
         <p className="text-sm text-[#64748B] dark:text-[#94A3B8]">Loading your households...</p>
+      </div>
+    );
+  }
+
+  // Friendly actionable screen if Firestore rules deny profile access
+  if (profileSyncError) {
+    return (
+      <div className="min-h-screen bg-[#F8FAF8] dark:bg-[#0B0F14] flex items-center justify-center p-6">
+        <div className="w-full max-w-lg bg-white dark:bg-[#121821] border border-[#E4EBE7] dark:border-[#232D3B] rounded-2xl fintech-card p-7 space-y-5">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold text-[#D97706]">Firestore Access Blocked</p>
+              <h1 className="mt-1 text-xl font-bold font-display text-[#0F172A] dark:text-[#F1F5F9]">
+                {profileSyncError === 'permission-denied'
+                  ? 'Firestore rules need to be published'
+                  : 'Could not load your profile'}
+              </h1>
+            </div>
+            <button
+              type="button"
+              onClick={() => signOut(auth)}
+              className="text-xs font-medium text-[#64748B] hover:text-[#0F172A] dark:hover:text-[#F1F5F9] whitespace-nowrap"
+            >
+              Sign Out
+            </button>
+          </div>
+
+          <p className="text-sm text-[#475569] dark:text-[#CBD5E1] leading-relaxed">
+            {profileSyncError === 'permission-denied'
+              ? 'Google Sign-In succeeded, but Firestore denied reading your profile. Open Firebase Console → Build → Firestore Database → Rules, paste this project’s firestore.rules file, and click Publish.'
+              : 'A temporary connection error occurred while loading your profile. Please try again.'}
+          </p>
+
+          <button
+            type="button"
+            onClick={() => setProfileRetryNonce((n) => n + 1)}
+            className="w-full py-2.5 text-sm font-semibold bg-[#0F766E] hover:bg-[#0D645E] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#042F2E] rounded-lg transition-colors"
+          >
+            Retry Connection
+          </button>
+        </div>
       </div>
     );
   }
@@ -619,13 +755,51 @@ export default function App() {
     memberId: string;
     memberName: string;
     receiptRef?: string;
+    visibility: TransactionVisibility;
   }) => {
     if (txEditing) {
-      await updateTransaction(household.id, txEditing.id, data);
-      showToast('Entry updated');
+      if (txEditing.visibility === 'private') {
+        await updatePrivateTransaction(user.uid, txEditing.id, {
+          type: data.type,
+          amount: data.amount,
+          category: data.category,
+          note: data.note,
+          paymentMode: data.paymentMode,
+          date: data.date,
+          memberName: currentMemberName,
+          receiptRef: data.receiptRef,
+        });
+        showToast('Private entry updated');
+      } else {
+        await updateTransaction(household.id, txEditing.id, data);
+        showToast('Entry updated');
+      }
+    } else if (data.visibility === 'private') {
+      await addPrivateTransaction(user.uid, {
+        type: data.type,
+        amount: data.amount,
+        category: data.category,
+        note: data.note,
+        paymentMode: data.paymentMode,
+        date: data.date,
+        memberName: currentMemberName,
+        receiptRef: data.receiptRef,
+      });
+      showToast('Private entry saved (only you)');
     } else {
       await addTransaction(household.id, user.uid, data);
-      showToast('Entry added to ledger');
+      showToast('Entry added to family ledger');
+    }
+  };
+
+  const handleDeleteTx = async (id: string) => {
+    const target = allTransactions.find((t) => t.id === id);
+    if (target?.visibility === 'private') {
+      await deletePrivateTransaction(user.uid, id);
+      showToast('Private entry deleted');
+    } else {
+      await deleteTransaction(household.id, id);
+      showToast('Entry deleted');
     }
   };
 
@@ -633,7 +807,10 @@ export default function App() {
     <div className="min-h-screen bg-[#F8FAF8] dark:bg-[#0B0F14] text-[#0F172A] dark:text-[#F1F5F9] flex">
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-[248px] shrink-0 bg-white dark:bg-[#121821] border-r border-[#E4EBE7] dark:border-[#232D3B] sticky top-0 h-screen">
-        <div className="h-16 px-6 flex items-center border-b border-[#E4EBE7] dark:border-[#232D3B]">
+        <div className="h-16 px-5 flex items-center gap-2.5 border-b border-[#E4EBE7] dark:border-[#232D3B]">
+          <div className="w-8 h-8 rounded-lg bg-[#0F172A] text-[#5EEAD4] flex items-center justify-center shrink-0">
+            <Home className="w-4 h-4" />
+          </div>
           <span className="text-lg font-bold tracking-tight font-display text-[#0F172A] dark:text-[#F1F5F9]">
             GharKhata
           </span>
@@ -667,6 +844,7 @@ export default function App() {
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
           {NAV_ITEMS.map(({ id, icon: Icon }) => {
             const active = view === id;
+            const lockedPlan = getLockedPlanLabel(id);
             return (
               <button
                 key={id}
@@ -679,7 +857,13 @@ export default function App() {
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span>{labels[id]}</span>
+                <span className="truncate">{labels[id]}</span>
+                {lockedPlan && (
+                  <Lock
+                    className="w-3 h-3 ml-auto shrink-0 text-[#D97706] dark:text-[#FBBF24]"
+                    aria-label={`${lockedPlan} feature`}
+                  />
+                )}
               </button>
             );
           })}
@@ -716,7 +900,12 @@ export default function App() {
           <div className="fixed inset-0 bg-black/45" onClick={() => setMobileMenuOpen(false)} />
           <div className="relative w-72 max-w-[82vw] bg-white dark:bg-[#121821] h-full flex flex-col p-5 z-10 border-r border-[#E4EBE7] dark:border-[#232D3B]">
             <div className="flex items-center justify-between mb-6">
-              <span className="text-lg font-bold font-display">GharKhata</span>
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-[#0F172A] text-[#5EEAD4] flex items-center justify-center shrink-0">
+                  <Home className="w-4 h-4" />
+                </div>
+                <span className="text-lg font-bold font-display">GharKhata</span>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -727,24 +916,33 @@ export default function App() {
               </button>
             </div>
             <nav className="flex-1 space-y-1">
-              {NAV_ITEMS.map(({ id, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setView(id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg ${
-                    view === id
-                      ? 'bg-[#E6F4F2] dark:bg-[#14B8A6]/15 text-[#0F766E] dark:text-[#5EEAD4]'
-                      : 'text-[#475569] dark:text-[#CBD5E1]'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  {labels[id]}
-                </button>
-              ))}
+              {NAV_ITEMS.map(({ id, icon: Icon }) => {
+                const lockedPlan = getLockedPlanLabel(id);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setView(id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg ${
+                      view === id
+                        ? 'bg-[#E6F4F2] dark:bg-[#14B8A6]/15 text-[#0F766E] dark:text-[#5EEAD4]'
+                        : 'text-[#475569] dark:text-[#CBD5E1]'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span>{labels[id]}</span>
+                    {lockedPlan && (
+                      <Lock
+                        className="w-3 h-3 ml-auto shrink-0 text-[#D97706] dark:text-[#FBBF24]"
+                        aria-label={`${lockedPlan} feature`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
             </nav>
             <div className="pt-4 border-t border-[#E4EBE7] dark:border-[#232D3B] flex items-center justify-between">
               <button
@@ -815,7 +1013,7 @@ export default function App() {
             billing={billing}
             onUpgrade={() => setUpgradeModalOpen(true)}
             onExportCsv={() => {
-              exportTransactionsCsv(transactions, household.name);
+              exportTransactionsCsv(allTransactions, household.name);
               showToast('Ledger exported as CSV');
             }}
             onExportJson={() => {
@@ -823,7 +1021,7 @@ export default function App() {
                 householdName: household.name,
                 currency,
                 monthlyBudget: household.monthlyBudget,
-                transactions,
+                transactions: allTransactions,
                 budgets,
                 goals,
                 bills,
@@ -838,21 +1036,19 @@ export default function App() {
               onChangeMonth={setMonthKey}
               currency={currency}
               monthlyBudget={household.monthlyBudget}
-              transactions={transactions}
+              transactions={allTransactions}
               budgets={budgets}
               goals={goals}
               bills={bills}
               onNavigate={setView}
+              onOpenReport={() => setReportModalOpen(true)}
               onAddEntry={() => openNewTxModal(false)}
               onEditTx={(tx) => {
                 setTxEditing(tx);
                 setTxAutoVoice(false);
                 setTxModalOpen(true);
               }}
-              onDeleteTx={async (id) => {
-                await deleteTransaction(household.id, id);
-                showToast('Entry deleted');
-              }}
+              onDeleteTx={handleDeleteTx}
               seeding={seeding}
               onSeedDemo={async () => {
                 setSeeding(true);
@@ -878,20 +1074,26 @@ export default function App() {
 
           {view === 'transactions' && (
             <TransactionsView
-              transactions={transactions}
+              transactions={allTransactions}
               householdName={household.name}
               currency={currency}
               members={members}
+              onOpenReport={() => setReportModalOpen(true)}
               onAddEntry={() => openNewTxModal(false)}
               onEdit={(tx) => {
                 setTxEditing(tx);
                 setTxAutoVoice(false);
                 setTxModalOpen(true);
               }}
-              onDelete={async (id) => {
-                await deleteTransaction(household.id, id);
-                showToast('Entry deleted');
-              }}
+              onDelete={handleDeleteTx}
+            />
+          )}
+
+          {view === 'budgets' && !entitlements.advancedBudgets && (
+            <SoftLockBanner
+              featureName="Advanced category budgets"
+              requiredPlanLabel="Premium"
+              onUpgrade={() => setUpgradeModalOpen(true)}
             />
           )}
 
@@ -918,7 +1120,15 @@ export default function App() {
           )}
 
           {view === 'goals' && (
-            <GoalsView
+            <>
+              {!entitlements.savingsGoals && (
+                <SoftLockBanner
+                  featureName="Savings goals tracker"
+                  requiredPlanLabel="Premium"
+                  onUpgrade={() => setUpgradeModalOpen(true)}
+                />
+              )}
+              <GoalsView
               currency={currency}
               goals={goals}
               onAddGoal={async (input) => {
@@ -946,10 +1156,19 @@ export default function App() {
                 showToast('Goal deleted');
               }}
             />
+            </>
           )}
 
           {view === 'staff' && (
-            <StaffMusterView
+            <>
+              {!entitlements.domesticHelpMuster && (
+                <SoftLockBanner
+                  featureName="Domestic help muster & payroll"
+                  requiredPlanLabel="Family Pro"
+                  onUpgrade={() => setUpgradeModalOpen(true)}
+                />
+              )}
+              <StaffMusterView
               monthKey={monthKey}
               onChangeMonth={setMonthKey}
               currency={currency}
@@ -991,28 +1210,42 @@ export default function App() {
                 showToast(`Marked ${member.name} paid & logged`);
               }}
             />
+            </>
           )}
 
           {view === 'bills' && (
-            <BillsWarrantiesView
-              currency={currency}
-              bills={bills}
-              onAddBill={async (input) => {
-                await addBillItem(household.id, user.uid, input);
-                showToast(input.kind === 'bill' ? 'Bill reminder added' : 'Warranty saved');
-              }}
-              onPayAndLog={async (bill) => {
-                await markBillPaidAndLog(household.id, user.uid, currentMemberName, bill);
-                showToast(`Paid ${bill.title} & recorded`);
-              }}
-              onToggleStatus={async (id, nextStatus) => {
-                await toggleBillStatus(household.id, id, nextStatus);
-              }}
-              onDelete={async (id) => {
-                await deleteBillItem(household.id, id);
-                showToast('Item deleted');
-              }}
-            />
+            <>
+              {!entitlements.billsWarranties && (
+                <SoftLockBanner
+                  featureName="Bills & warranty vault"
+                  requiredPlanLabel="Premium"
+                  onUpgrade={() => setUpgradeModalOpen(true)}
+                />
+              )}
+              <BillsWarrantiesView
+                currency={currency}
+                bills={bills}
+                onAddBill={async (input) => {
+                  await addBillItem(household.id, user.uid, input);
+                  showToast(input.kind === 'bill' ? 'Bill reminder added' : 'Warranty saved');
+                }}
+                onPayAndLog={async (bill) => {
+                  const res = await markBillPaidAndLog(household.id, user.uid, currentMemberName, bill);
+                  if (res.advanced) {
+                    showToast(`Paid ${bill.title} & logged · next due ${formatShortDate(res.nextDueDate)}`);
+                  } else {
+                    showToast(`Paid ${bill.title} & recorded`);
+                  }
+                }}
+                onToggleStatus={async (id, nextStatus) => {
+                  await toggleBillStatus(household.id, id, nextStatus);
+                }}
+                onDelete={async (id) => {
+                  await deleteBillItem(household.id, id);
+                  showToast('Item deleted');
+                }}
+              />
+            </>
           )}
 
           {view === 'family' && (
@@ -1020,6 +1253,9 @@ export default function App() {
               household={household}
               householdRefs={householdRefs}
               members={members}
+              transactions={transactions}
+              currentUserId={user.uid}
+              currentUserRole={currentUserRole}
               currency={currency}
               language={language}
               darkMode={darkMode}
@@ -1038,6 +1274,40 @@ export default function App() {
                 await refreshRefsAndSelect(res.householdId);
                 showToast(`Joined ${res.name}`);
               }}
+              onUpdateMemberRole={async (memberId, role) => {
+                await updateMemberRole(household.id, memberId, role);
+                showToast(`Updated role to ${role}`);
+              }}
+              onRemoveMember={async (memberId, displayName) => {
+                await removeHouseholdMember(
+                  household.id,
+                  memberId,
+                  typeof household.memberCount === 'number'
+                );
+                showToast(`Removed ${displayName}`);
+              }}
+              onLeaveHousehold={async () => {
+                await removeHouseholdMember(
+                  household.id,
+                  user.uid,
+                  typeof household.memberCount === 'number',
+                  { isSelfLeave: true }
+                );
+                const remaining = householdRefs.filter((r) => r.householdId !== household.id);
+                setHouseholdRefs(remaining);
+                setActiveHouseholdId(remaining[0]?.householdId || null);
+                showToast(`Left ${household.name}`);
+              }}
+              onRegenerateInvite={async () => {
+                await regenerateInviteCode(
+                  household.id,
+                  household.name,
+                  household.ownerId,
+                  household.inviteCode,
+                  typeof household.memberCount === 'number'
+                );
+                showToast('Generated new invite code');
+              }}
               onUpdatePrefs={async (prefs) => {
                 if (prefs.currency) setCurrency(prefs.currency);
                 if (prefs.language) setLanguage(prefs.language);
@@ -1045,6 +1315,15 @@ export default function App() {
                 showToast('Preferences saved');
               }}
               onToggleDark={() => setDarkMode((v) => !v)}
+              privateEntryCount={privateTransactions.length}
+              onDeletePrivateEntries={async () => {
+                const count = await deleteAllPrivateTransactions(user.uid);
+                showToast(`Deleted ${count} private ${count === 1 ? 'entry' : 'entries'}`);
+              }}
+              onAccountDeleted={async () => {
+                await signOut(auth);
+                showToast('Account permanently deleted');
+              }}
             />
           )}
         </main>
@@ -1091,8 +1370,11 @@ export default function App() {
         onClose={() => setUpgradeModalOpen(false)}
         billing={billing}
         uid={user.uid}
+        householdId={activeHouseholdId || undefined}
+        currency={currency}
+        onBillingUpdated={(next) => setBilling((prev) => ({ ...prev, ...next }))}
         onExportCsv={() => {
-          exportTransactionsCsv(transactions, household.name);
+          exportTransactionsCsv(allTransactions, household.name);
           showToast('Ledger exported as CSV');
         }}
         onExportJson={() => {
@@ -1100,7 +1382,7 @@ export default function App() {
             householdName: household.name,
             currency,
             monthlyBudget: household.monthlyBudget,
-            transactions,
+            transactions: allTransactions,
             budgets,
             goals,
             bills,
@@ -1108,6 +1390,19 @@ export default function App() {
           });
           showToast('Full backup exported as JSON');
         }}
+      />
+
+      {/* Printable Monthly Family PDF Report & WhatsApp Share Modal */}
+      <MonthlyReportModal
+        open={reportModalOpen}
+        onClose={() => setReportModalOpen(false)}
+        householdName={household.name}
+        monthKey={monthKey}
+        currency={currency}
+        monthlyBudget={household.monthlyBudget}
+        transactions={allTransactions}
+        bills={bills}
+        onNotify={showToast}
       />
 
       {/* Floating "+ Add Expense" quick action button */}
