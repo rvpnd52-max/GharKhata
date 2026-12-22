@@ -112,19 +112,31 @@ No `VITE_API_BASE_URL` is needed for hosted Web or PWABuilder TWA builds because
 | Variable | Value | Notes |
 | --- | --- | --- |
 | `NODE_ENV` | `production` | Enables production Express mode and disables Vite dev middleware |
-| `FIREBASE_PROJECT_ID` | `<PROD_PROJECT_ID>` | **Required** in Cloud Run (`firebase-applet-config.json` is excluded from the image) |
-| `APP_URL` | `https://<PROD_PROJECT_ID>.web.app` | Update later if you connect a custom domain |
+| `FIREBASE_ENV` | `production` | **Required** in Cloud Run to explicitly select production Firebase & Gemini ADC mode |
+| `FIREBASE_PROJECT_ID` | `gharkhata-production-f8d3b` | **Required** in Cloud Run (`firebase-applet-config.json` is excluded from the image) |
+| `GOOGLE_GENAI_USE_ENTERPRISE` | `true` | **Required** for Production Gemini Enterprise ADC mode (`@google/genai`) |
+| `GOOGLE_CLOUD_PROJECT` | `gharkhata-production-f8d3b` | **Required** GCP project for Gemini Enterprise ADC calls |
+| `GOOGLE_CLOUD_LOCATION` | `global` | **Required** location for Gemini Enterprise Interactions API |
+| `GEMINI_MODEL` | `gemini-helium` | Optional override (default `gemini-helium`; e.g., `gemini-3.5-flash-lite` is also supported) |
+| `APP_URL` | `https://gharkhata-production-f8d3b.web.app` | Update later if you connect a custom domain |
 | `PRICE_PREMIUM_INR_YEARLY` | `499` | Reference catalog only (Google Play overrides at checkout) |
 | `PRICE_FAMILY_PRO_INR_YEARLY` | `799` | Reference catalog only (Google Play overrides at checkout) |
 | `FAMILY_PRO_MAX_MEMBERS` | `8` | Max members cap for Family Pro |
 | `GOOGLE_PLAY_PACKAGE_NAME` | *(omit until decided)* | Do not invent a package name |
+
+### Production Gemini Authentication (Application Default Credentials)
+Production Cloud Run (`gharkhata-api`) does **NOT** use `GEMINI_API_KEY`. It uses Google Cloud **Application Default Credentials (ADC)** via the dedicated runtime service account:
+- `gharkhata-cloudrun@gharkhata-production-f8d3b.iam.gserviceaccount.com`
+- `@google/genai` initializes with `enterprise: true`, `project: GOOGLE_CLOUD_PROJECT`, and `location: GOOGLE_CLOUD_LOCATION` (no API key).
+- Ensure the Vertex AI / AI Platform API (`aiplatform.googleapis.com`) is enabled and the runtime service account has the required IAM role (e.g., `roles/aiplatform.user`) before deploying.
+- **Do not** pass `GEMINI_API_KEY` to Cloud Run in production (if accidentally present, the backend ignores it and logs a warning).
 
 ### Sensitive Secrets in Secret Manager (`--set-secrets`)
 Never commit secrets, put them in `firebase.json`, put them in `VITE_*` variables, or bake them into the Docker image.
 
 | Secret Name | Mapped Env Var | Required? |
 | --- | --- | --- |
-| `gharkhata-gemini-api-key` | `GEMINI_API_KEY` | Optional — required only for Receipt OCR & AI Budget Coach |
+| `GEMINI_API_KEY` *(existing secret)* | *(not mounted in prod)* | Keep untouched in Secret Manager — **do not delete** or create a duplicate `gharkhata-gemini-api-key` secret. Production uses ADC instead. |
 | `gharkhata-play-service-account-json` | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | Optional — only when enabling Google Play Billing verification |
 | `gharkhata-play-rtdn-token` | `GOOGLE_PLAY_RTDN_TOKEN` | Optional — only when enabling Play RTDN Pub/Sub webhook |
 | `gharkhata-payment-provider-key` | `PAYMENT_PROVIDER_SECRET_KEY` | Optional — only if a web payment provider is added later |
@@ -141,7 +153,7 @@ Replace `<PROD_PROJECT_ID>` with your newly created dedicated GharKhata producti
 ```bash
 # 1. Authenticate & target ONLY the dedicated production project
 gcloud auth login
-gcloud config set project <PROD_PROJECT_ID>
+gcloud config set project gharkhata-production-f8d3b
 gcloud config set run/region asia-south1
 
 # 2. Enable required APIs (add androidpublisher.googleapis.com / pubsub.googleapis.com when ready)
@@ -149,26 +161,25 @@ gcloud services enable \
   run.googleapis.com \
   cloudbuild.googleapis.com \
   artifactregistry.googleapis.com \
+  aiplatform.googleapis.com \
   secretmanager.googleapis.com \
   firebasehosting.googleapis.com \
   firestore.googleapis.com \
   identitytoolkit.googleapis.com
 
-# 3. Create Secret Manager entry for Gemini API key (paste value at prompt, never in shell history)
-gcloud secrets create gharkhata-gemini-api-key --replication-policy="automatic"
-gcloud secrets versions add gharkhata-gemini-api-key --data-file=-
+# 3. Verify IAM role for the Cloud Run runtime service account (ADC for Gemini Enterprise)
+# Note: Do NOT delete the existing GEMINI_API_KEY Secret Manager secret, and do NOT create
+# a duplicate gharkhata-gemini-api-key secret or any service account JSON key.
+gcloud projects add-iam-policy-binding gharkhata-production-f8d3b \
+  --member="serviceAccount:gharkhata-cloudrun@gharkhata-production-f8d3b.iam.gserviceaccount.com" \
+  --role="roles/aiplatform.user"
 
-# 4. Grant Secret Accessor to the default Compute/Cloud Run service account
-PROJECT_NUMBER=$(gcloud projects describe <PROD_PROJECT_ID> --format="value(projectNumber)")
-gcloud secrets add-iam-policy-binding gharkhata-gemini-api-key \
-  --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
-  --role="roles/secretmanager.secretAccessor"
-
-# 5. Deploy Cloud Run backend from root Dockerfile (builds via Cloud Build)
+# 4. Deploy Cloud Run backend from root Dockerfile (builds via Cloud Build)
 gcloud run deploy gharkhata-api \
   --source . \
   --region asia-south1 \
   --platform managed \
+  --service-account gharkhata-cloudrun@gharkhata-production-f8d3b.iam.gserviceaccount.com \
   --allow-unauthenticated \
   --port 8080 \
   --min-instances 0 \
@@ -176,23 +187,22 @@ gcloud run deploy gharkhata-api \
   --memory 512Mi \
   --cpu 1 \
   --timeout 60 \
-  --set-env-vars "NODE_ENV=production,FIREBASE_PROJECT_ID=<PROD_PROJECT_ID>,APP_URL=https://<PROD_PROJECT_ID>.web.app,PRICE_PREMIUM_INR_YEARLY=499,PRICE_FAMILY_PRO_INR_YEARLY=799,FAMILY_PRO_MAX_MEMBERS=8" \
-  --set-secrets "GEMINI_API_KEY=gharkhata-gemini-api-key:latest"
+  --set-env-vars "NODE_ENV=production,FIREBASE_ENV=production,FIREBASE_PROJECT_ID=gharkhata-production-f8d3b,GOOGLE_GENAI_USE_ENTERPRISE=true,GOOGLE_CLOUD_PROJECT=gharkhata-production-f8d3b,GOOGLE_CLOUD_LOCATION=global,APP_URL=https://gharkhata-production-f8d3b.web.app,PRICE_PREMIUM_INR_YEARLY=499,PRICE_FAMILY_PRO_INR_YEARLY=799,FAMILY_PRO_MAX_MEMBERS=8"
 
-# 6. Prepare local .firebaserc (copy template, replace placeholder; do NOT commit production secrets)
+# 5. Prepare local .firebaserc (copy template, replace placeholder; do NOT commit production secrets)
 cp .firebaserc.example .firebaserc
-# Edit .firebaserc -> "default": "<PROD_PROJECT_ID>"
+# Edit .firebaserc -> "default": "gharkhata-production-f8d3b"
 
-# 7. Ensure frontend uses the DEDICATED PRODUCTION Firebase Web config before building!
-# (Verify dist/ does NOT contain jittery-cascade-jlhpf or any RouteSaathi config.)
-npm run build
+# 6. Build frontend using .env.prod for the DEDICATED PRODUCTION Firebase Web config
+# (Verify dist/ contains gharkhata-production-f8d3b and does NOT contain jittery-cascade-jlhpf or RouteSaathi.)
+npm run build:prod
 
-# 8. Deploy Firebase Hosting ONLY (does NOT deploy Firestore rules or touch data)
+# 7. Deploy Firebase Hosting ONLY (does NOT deploy Firestore rules or touch data)
 firebase login
-firebase use <PROD_PROJECT_ID>
+firebase use gharkhata-production-f8d3b
 firebase deploy --only hosting
 
-# 9. Deploy Firestore rules separately ONLY after reviewing them against production
+# 8. Deploy Firestore rules separately ONLY after reviewing them against production
 # firebase deploy --only firestore:rules
 ```
 
@@ -203,9 +213,9 @@ firebase deploy --only hosting
 ### Health & Verification Checks
 ```bash
 # Check Cloud Run API health directly through Firebase Hosting rewrite
-curl -i "https://<PROD_PROJECT_ID>.web.app/api/health"
+curl -i "https://gharkhata-production-f8d3b.web.app/api/health"
 # Expect: HTTP 200, Cache-Control: no-store..., no X-Powered-By,
-# {"ok":true,"firebaseConfigured":true,"googlePlayConfigured":false,"webCheckoutConfigured":false}
+# {"ok":true,"environment":"production","firebaseConfigured":true,"geminiConfigured":true,"geminiAuthMode":"enterprise_adc",...}
 
 # Confirm protected route rejects unauthenticated calls
 curl -i -X POST "https://<PROD_PROJECT_ID>.web.app/api/ai/analyze" -H "Content-Type: application/json" -d '{}'

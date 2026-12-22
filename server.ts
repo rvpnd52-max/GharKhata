@@ -1,5 +1,4 @@
 import 'dotenv/config';
-import { GoogleGenAI } from '@google/genai';
 import crypto from 'crypto';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
@@ -35,6 +34,11 @@ import {
   FirestoreAdminBillingStore,
 } from './server/firestoreBillingStore.ts';
 import { createRateLimiter } from './server/rateLimit.ts';
+import {
+  createGeminiClient,
+  mapGeminiError,
+  resolveGeminiBackendConfig,
+} from './server/geminiConfig.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -168,10 +172,18 @@ interface ExpenseInput {
   date?: unknown;
 }
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+const geminiConfig = resolveGeminiBackendConfig({
+  isProdBackend: isProdFirebaseBackend,
+  googleCloudProject: process.env.GOOGLE_CLOUD_PROJECT,
+  googleCloudLocation: process.env.GOOGLE_CLOUD_LOCATION,
+  useEnterpriseFlag: process.env.GOOGLE_GENAI_USE_ENTERPRISE,
+  geminiApiKey: process.env.GEMINI_API_KEY,
+  geminiModel: process.env.GEMINI_MODEL,
 });
+if (geminiConfig.warning) {
+  console.warn(`[Gemini Config] ${geminiConfig.warning}`);
+}
+const ai = createGeminiClient(geminiConfig);
 
 interface RawBodyRequest extends Request {
   rawBody?: Buffer;
@@ -294,9 +306,9 @@ app.use(
 
 app.post('/api/ai/analyze', requireFirebaseAuth, aiLimiter, async (req: AuthedRequest, res: Response) => {
   try {
-    if (!process.env.GEMINI_API_KEY) {
+    if (!ai || !geminiConfig.configured) {
       res.status(503).json({
-        error: 'Gemini API key is not configured. Please check Settings > Secrets.',
+        error: 'AI budget analysis is temporarily unavailable right now.',
       });
       return;
     }
@@ -358,7 +370,7 @@ app.post('/api/ai/analyze', requireFirebaseAuth, aiLimiter, async (req: AuthedRe
     ].join('\n');
 
     const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
+      model: geminiConfig.model,
       system_instruction: SYSTEM_INSTRUCTION,
       input: userPrompt,
       generation_config: { thinking_level: 'low' },
@@ -377,20 +389,11 @@ app.post('/api/ai/analyze', requireFirebaseAuth, aiLimiter, async (req: AuthedRe
       totalSpent: Math.round(totalSpent),
     });
   } catch (err) {
-    console.error('GharKhata AI error:', err);
-    const msg = err instanceof Error ? err.message : 'Unable to analyze expenses right now.';
-    const status = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
-      ? 429
-      : msg.includes('API_KEY') || msg.includes('PERMISSION_DENIED') || msg.includes('403')
-      ? 403
-      : 500;
-    res.status(status).json({
-      error:
-        status === 429
-          ? 'Assistant quota reached. Please wait a moment and try again.'
-          : status === 403
-          ? 'Please verify the Gemini API key in Settings > Secrets.'
-          : 'Could not generate insights right now. Please try again.',
+    const safeErr = mapGeminiError(err, 'Could not generate insights right now. Please try again.');
+    console.error(`[AI analyze] errorCode=${safeErr.errorCode} status=${safeErr.httpStatus}`);
+    res.status(safeErr.httpStatus).json({
+      error: safeErr.message,
+      errorCode: safeErr.errorCode,
     });
   }
 });
@@ -398,9 +401,9 @@ app.post('/api/ai/analyze', requireFirebaseAuth, aiLimiter, async (req: AuthedRe
 // Server-side Gemini Receipt OCR (image -> structured transaction draft)
 app.post('/api/ai/scan-receipt', requireFirebaseAuth, aiLimiter, async (req: AuthedRequest, res: Response) => {
   try {
-    if (!process.env.GEMINI_API_KEY) {
+    if (!ai || !geminiConfig.configured) {
       res.status(503).json({
-        error: 'Gemini API key is not configured. Please check Settings > Secrets.',
+        error: 'Receipt scanning is temporarily unavailable right now.',
       });
       return;
     }
@@ -451,7 +454,7 @@ app.post('/api/ai/scan-receipt', requireFirebaseAuth, aiLimiter, async (req: Aut
     };
 
     const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
+      model: geminiConfig.model,
       input: [
         { type: 'image', mime_type: mimeType, data: base64Data },
         {
@@ -494,8 +497,15 @@ app.post('/api/ai/scan-receipt', requireFirebaseAuth, aiLimiter, async (req: Aut
           : 'Scanned receipt',
     });
   } catch (err) {
-    console.error('Receipt OCR error:', err);
-    res.status(500).json({ error: 'Could not scan receipt right now. Please try again or enter manually.' });
+    const safeErr = mapGeminiError(
+      err,
+      'Could not scan receipt right now. Please try again or enter manually.'
+    );
+    console.error(`[AI scan-receipt] errorCode=${safeErr.errorCode} status=${safeErr.httpStatus}`);
+    res.status(safeErr.httpStatus).json({
+      error: safeErr.message,
+      errorCode: safeErr.errorCode,
+    });
   }
 });
 
@@ -513,6 +523,8 @@ app.get('/api/health', (_req: Request, res: Response) => {
     webCheckoutConfigured: false,
     durableBillingReady: Boolean(store?.durable),
     accountDeletionReady: Boolean(adminServices.enabled && adminServices.db && adminServices.auth),
+    geminiConfigured: geminiConfig.configured,
+    geminiAuthMode: geminiConfig.mode,
   });
 });
 

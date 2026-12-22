@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/gharkhata.test.ts tests/billingSecurity.test.ts tests/dataIntegrity.test.ts tests/newFeatures.test.ts tests/firebaseConfig.test.ts tests/firestoreRules.test.ts tests/backendSecurity.test.ts",
+    "test": "tsx --test tests/gharkhata.test.ts tests/billingSecurity.test.ts tests/dataIntegrity.test.ts tests/newFeatures.test.ts tests/firebaseConfig.test.ts tests/firestoreRules.test.ts tests/backendSecurity.test.ts tests/geminiConfig.test.ts",
     "test:rules:emulator": "firebase emulators:exec --config firebase.emulator.json --only firestore \"tsx --test tests/firestoreRules.emulator.test.ts\""
   },
   "dependencies": {
