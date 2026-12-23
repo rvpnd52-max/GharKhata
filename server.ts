@@ -1,5 +1,4 @@
 import 'dotenv/config';
-import crypto from 'crypto';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -17,12 +16,14 @@ import {
   isUserEligibleForFreeTrial,
   isValidAndroidPackageName,
   isValidFirestoreDocId,
-  PLAY_RTDN_LIFECYCLE_MAP,
   selectBestEntitlement,
   SUPPORTED_BILLING_PLATFORM,
-  timingSafeStringEqual,
   verifyFirebaseIdToken,
 } from './server/billingSecurity.ts';
+import {
+  createDisabledWebWebhookHandler,
+  createPlayRtdnWebhookHandler,
+} from './server/billingWebhooks.ts';
 import {
   executeServerAccountDeletion,
   validateAccountDeletionRequest,
@@ -185,10 +186,6 @@ if (geminiConfig.warning) {
 }
 const ai = createGeminiClient(geminiConfig);
 
-interface RawBodyRequest extends Request {
-  rawBody?: Buffer;
-}
-
 const PREMIUM_INR_YEARLY = Math.max(99, Number(process.env.PRICE_PREMIUM_INR_YEARLY || 499));
 const FAMILY_PRO_INR_YEARLY = Math.max(99, Number(process.env.PRICE_FAMILY_PRO_INR_YEARLY || 799));
 const FAMILY_PRO_MAX_MEMBERS = Math.max(2, Math.min(8, Number(process.env.FAMILY_PRO_MAX_MEMBERS || 8)));
@@ -292,17 +289,7 @@ app.use('/api', (_req, res, next) => {
   next();
 });
 app.use('/api/ai/scan-receipt', express.json({ limit: '6mb' }));
-app.use(
-  express.json({
-    limit: '512kb',
-    verify: (req, _res, buf) => {
-      const url = (req as Request).originalUrl || '';
-      if (url.startsWith('/api/billing/webhook') || url.startsWith('/api/billing/play-rtdn-webhook')) {
-        (req as RawBodyRequest).rawBody = Buffer.from(buf);
-      }
-    },
-  })
-);
+app.use(express.json({ limit: '512kb' }));
 
 app.post('/api/ai/analyze', requireFirebaseAuth, aiLimiter, async (req: AuthedRequest, res: Response) => {
   try {
@@ -1018,120 +1005,24 @@ app.post('/api/billing/restore-purchases', requireFirebaseAuth, billingVerifyLim
 });
 
 // Google Play Real-Time Developer Notifications (RTDN) Pub/Sub push webhook
-app.post('/api/billing/play-rtdn-webhook', async (req: RawBodyRequest, res: Response) => {
-  try {
-    const rtdnToken = process.env.GOOGLE_PLAY_RTDN_TOKEN;
-    if (!rtdnToken) {
-      res.status(503).json({ error: 'GOOGLE_PLAY_RTDN_TOKEN is not configured.' });
-      return;
-    }
-
-    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
-    const customToken = typeof req.headers['x-rtdn-token'] === 'string' ? req.headers['x-rtdn-token'] : '';
-    const provided = customToken || (authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '');
-
-    if (!timingSafeStringEqual(provided, rtdnToken)) {
-      res.status(401).json({ error: 'Unauthorized RTDN notification.' });
-      return;
-    }
-
-    const store = getActiveBillingStore();
-    if (!store) {
-      res.status(503).json({ error: 'Durable production entitlement store is unavailable.' });
-      return;
-    }
-
-    const messageId = typeof req.body?.message?.messageId === 'string' ? req.body.message.messageId.trim() : '';
-    const messageData = req.body?.message?.data;
-    if (!messageId || typeof messageData !== 'string') {
-      res.status(400).json({ error: 'Missing Pub/Sub message.messageId or message.data.' });
-      return;
-    }
-
-    let decoded: Record<string, unknown> = {};
-    try {
-      decoded = JSON.parse(Buffer.from(messageData, 'base64').toString('utf8')) as Record<string, unknown>;
-    } catch {
-      res.status(400).json({ error: 'Invalid base64 JSON in message.data.' });
-      return;
-    }
-
-    const expectedPackage = (process.env.GOOGLE_PLAY_PACKAGE_NAME || '').trim();
-    const eventPackage = typeof decoded.packageName === 'string' ? decoded.packageName.trim() : '';
-    if (expectedPackage && eventPackage && eventPackage !== expectedPackage) {
-      res.status(400).json({ error: 'RTDN packageName mismatch.' });
-      return;
-    }
-
-    const subNote = decoded.subscriptionNotification as
-      | { notificationType?: number; subscriptionId?: string; purchaseToken?: string }
-      | undefined;
-    const typeNum = Number(subNote?.notificationType || 0);
-
-    // Deduplicate replayed Pub/Sub notifications atomically in durable Firestore (or dev memory)
-    if (!(await store.checkAndMarkRtdnMessage(messageId, 'google_play_rtdn', typeNum))) {
-      res.json({ received: true, duplicate: true, messageId });
-      return;
-    }
-
-    if (decoded.testNotification) {
-      res.json({ received: true, duplicate: false, messageId, testNotification: true });
-      return;
-    }
-
-    const subscriptionId = typeof subNote?.subscriptionId === 'string' ? subNote.subscriptionId.slice(0, 120) : '';
-    const purchaseToken = typeof subNote?.purchaseToken === 'string' ? subNote.purchaseToken.trim() : '';
-    const lifecycle = PLAY_RTDN_LIFECYCLE_MAP[typeNum] ?? { status: 'UNKNOWN', mappedPlan: null };
-
-    // Re-fetch authoritative state from Google Play Developer API when credentials & token are present
-    const serviceAccountJson = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON;
-    let authoritativeState: string | null = null;
-    let mappedPlan = lifecycle.mappedPlan;
-    let ownerUpdated = false;
-
-    if (expectedPackage && isValidAndroidPackageName(expectedPackage) && serviceAccountJson && purchaseToken && subscriptionId) {
-      const playPayload = await fetchPlaySubscriptionV2(expectedPackage, purchaseToken, serviceAccountJson);
-      const tokenHash = hashSha256(purchaseToken);
-      const ownerUid = (await store.getTokenOwner(tokenHash)) || '';
-      const nowMs = Date.now();
-      const evalResult = evaluatePlaySubscription(playPayload, subscriptionId, ownerUid || 'rtdn_lookup', nowMs);
-      authoritativeState = evalResult.subscriptionState;
-      mappedPlan = evalResult.mappedPlan;
-      if (ownerUid && ownerUid !== 'deleted_account') {
-        const previous = await store.getEntitlement(ownerUid);
-        await store.saveEntitlement(
-          buildEntitlementRecord({
-            uid: ownerUid,
-            householdId: previous?.householdId || null,
-            tokenHash,
-            evaluation: evalResult,
-            source: 'google_play_rtdn',
-            previous,
-            nowMs,
-          })
-        );
-        ownerUpdated = true;
-      }
-    }
-
-    res.json({
-      received: true,
-      duplicate: false,
-      messageId,
-      subscriptionId,
-      notificationType: typeNum,
-      lifecycleStatus: lifecycle.status,
-      authoritativeState,
-      mappedPlan,
-      ownerUpdated,
-      entitlementPersisted: store.durable,
-      entitlementStoreMode: store.mode,
-    });
-  } catch (err) {
-    console.error('Play RTDN webhook error:', err instanceof Error ? err.message : 'unknown');
-    res.status(400).json({ error: 'Invalid RTDN request.' });
-  }
-});
+// Enforces Google-signed OIDC JWT verification (RS256), exact packageName match,
+// atomic Firestore message deduplication, and authoritative Play Developer API lookup.
+app.post(
+  '/api/billing/play-rtdn-webhook',
+  createPlayRtdnWebhookHandler({
+    getEnv: () => ({
+      isProduction: isProdFirebaseBackend || isProd,
+      oidcAudience: process.env.GOOGLE_PLAY_RTDN_OIDC_AUDIENCE,
+      oidcServiceAccountEmail: process.env.GOOGLE_PLAY_RTDN_SERVICE_ACCOUNT_EMAIL,
+      legacyStaticToken: process.env.GOOGLE_PLAY_RTDN_TOKEN,
+      allowLegacyStaticToken: process.env.GOOGLE_PLAY_RTDN_ALLOW_LEGACY_TOKEN === 'true',
+      expectedPackageName: process.env.GOOGLE_PLAY_PACKAGE_NAME,
+      playServiceAccountJson: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON,
+    }),
+    getStore: getActiveBillingStore,
+    fetchPlaySubscription: fetchPlaySubscriptionV2,
+  })
+);
 
 // Android-only Google Play Billing notice (never simulates web checkout or fake free trial)
 app.post('/api/billing/create-checkout', requireFirebaseAuth, billingVerifyLimiter, async (req: AuthedRequest, res: Response) => {
@@ -1164,65 +1055,8 @@ app.post('/api/billing/create-checkout', requireFirebaseAuth, billingVerifyLimit
   }
 });
 
-// Web payment webhook remains disabled (Android Google Play Billing is the only intended payment method)
-app.post('/api/billing/webhook', (req: RawBodyRequest, res: Response) => {
-  try {
-    const webhookSecret = process.env.PAYMENT_WEBHOOK_SECRET;
-    if (!webhookSecret || webhookSecret === 'MY_PAYMENT_WEBHOOK_SECRET') {
-      res.status(503).json({
-        error: 'Web checkout is disabled. Android Google Play Billing is the only supported payment method.',
-      });
-      return;
-    }
-
-    const signatureHeader =
-      (typeof req.headers['x-webhook-signature'] === 'string' && req.headers['x-webhook-signature']) ||
-      (typeof req.headers['x-razorpay-signature'] === 'string' && req.headers['x-razorpay-signature']) ||
-      '';
-
-    if (!signatureHeader || !req.rawBody) {
-      res.status(401).json({ error: 'Missing webhook signature or payload.' });
-      return;
-    }
-
-    const expectedSig = crypto
-      .createHmac('sha256', webhookSecret)
-      .update(req.rawBody)
-      .digest('hex');
-
-    const providedBuf = Buffer.from(signatureHeader, 'utf8');
-    const expectedBuf = Buffer.from(expectedSig, 'utf8');
-    if (
-      providedBuf.length !== expectedBuf.length ||
-      !crypto.timingSafeEqual(providedBuf, expectedBuf)
-    ) {
-      res.status(401).json({ error: 'Invalid webhook signature.' });
-      return;
-    }
-
-    const payload = req.body ?? {};
-    const eventType = typeof payload.event === 'string' ? payload.event : 'unknown';
-    const subscriptionId =
-      typeof payload.subscriptionId === 'string' ? payload.subscriptionId.slice(0, 120) : '';
-
-    const nextPlanMap: Record<string, 'active' | 'canceled' | 'expired'> = {
-      'subscription.activated': 'active',
-      'subscription.charged': 'active',
-      'subscription.cancelled': 'canceled',
-      'subscription.halted': 'expired',
-    };
-
-    res.json({
-      received: true,
-      event: eventType,
-      subscriptionId,
-      mappedPlan: nextPlanMap[eventType] ?? null,
-    });
-  } catch (err) {
-    console.error('Billing webhook error:', err);
-    res.status(400).json({ error: 'Invalid webhook request.' });
-  }
-});
+// Web payment webhook is unconditionally disabled (Android Google Play Billing is the only supported payment method)
+app.post('/api/billing/webhook', createDisabledWebWebhookHandler());
 
 async function startServer() {
   if (!isProd) {
