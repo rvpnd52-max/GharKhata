@@ -21,6 +21,10 @@ import {
   verifyFirebaseIdToken,
 } from './server/billingSecurity.ts';
 import {
+  type AuthedRequest,
+  createRequireFirebaseAuth,
+} from './server/authMiddleware.ts';
+import {
   createDisabledWebWebhookHandler,
   createPlayRtdnWebhookHandler,
 } from './server/billingWebhooks.ts';
@@ -118,39 +122,13 @@ const accountDeleteLimiter = createRateLimiter({
   message: 'Too many account deletion requests. Please wait before trying again.',
 });
 
-interface AuthedRequest extends Request {
-  authUid?: string;
-  authEmail?: string;
-  authEmailVerified?: boolean;
-  authTimeSec?: number;
-  authIdToken?: string;
-}
-
-async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: express.NextFunction) {
-  try {
-    if (!firebaseProjectId) {
-      res.status(503).json({
-        error: 'Backend Firebase configuration is missing. Protected endpoints are safely paused.',
-      });
-      return;
-    }
-    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
-    if (!authHeader.startsWith('Bearer ')) {
-      res.status(401).json({ error: 'Sign in required. Missing Authorization Bearer token.' });
-      return;
-    }
-    const token = authHeader.slice(7).trim();
-    const verified = await verifyFirebaseIdToken(token, firebaseProjectId);
-    req.authUid = verified.uid;
-    req.authEmail = verified.email;
-    req.authEmailVerified = verified.emailVerified;
-    req.authTimeSec = verified.authTimeSec;
-    req.authIdToken = token;
-    next();
-  } catch {
-    res.status(401).json({ error: 'Invalid or expired sign-in token. Please sign in again.' });
-  }
-}
+const requireFirebaseAuth = createRequireFirebaseAuth({
+  getIsProdFirebaseBackend: () => isProdFirebaseBackend,
+  getFirebaseProjectId: () => firebaseProjectId,
+  getAdminAuth: () => adminServices.auth,
+  isAdminEnabled: () => adminServices.enabled,
+  verifyDevIdToken: verifyFirebaseIdToken,
+});
 
 const SYSTEM_INSTRUCTION = `You are GharKhata AI, a friendly Indian family budget assistant.
 Analyze the user's monthly expense list (in INR / ₹) and reply concisely in simple, practical English/Hinglish.
