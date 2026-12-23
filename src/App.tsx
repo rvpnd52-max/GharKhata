@@ -19,6 +19,7 @@ import {
   BarChart3,
   CalendarCheck,
   Home,
+  Languages,
   LayoutDashboard,
   List,
   Lock,
@@ -106,6 +107,7 @@ import { GoalsView } from './components/GoalsView';
 import { StaffMusterView } from './components/StaffMusterView';
 import { BillsWarrantiesView } from './components/BillsWarrantiesView';
 import { FamilyView } from './components/FamilyView';
+import { LiveTranslateView } from './components/LiveTranslateView';
 import { TransactionModal } from './components/TransactionModal';
 import { IOSInstallHintBanner, PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -121,6 +123,7 @@ const NAV_ITEMS: { id: AppView; icon: React.ComponentType<{ className?: string }
   { id: 'goals', icon: PiggyBank },
   { id: 'staff', icon: CalendarCheck },
   { id: 'bills', icon: Receipt },
+  { id: 'translate', icon: Languages },
   { id: 'family', icon: Users },
 ];
 
@@ -1248,6 +1251,8 @@ export default function App() {
               />
             </>
           )}
+
+          {view === 'translate' && <LiveTranslateView />}
 
           {view === 'family' && (
             <FamilyView

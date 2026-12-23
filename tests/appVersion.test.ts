@@ -26,14 +26,13 @@ describe('Automatic App Version', () => {
     };
     assert.equal(typeof pkg.version, 'string');
     assert.match(pkg.version || '', /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/);
-    assert.equal(pkg.version, '1.0.0');
   });
 
   it('formats dynamic version labels accurately for any package.json version', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')) as {
       version: string;
     };
-    assert.equal(formatAppVersionLabel(pkg.version), 'App Version 1.0.0');
+    assert.equal(formatAppVersionLabel(pkg.version), `App Version ${pkg.version}`);
     assert.equal(formatAppVersionLabel('1.2.3'), 'App Version 1.2.3');
     assert.equal(formatAppVersionLabel(' 2.0.0-beta.1 '), 'App Version 2.0.0-beta.1');
     assert.equal(formatAppVersionLabel('   '), 'App Version unavailable');
@@ -41,9 +40,16 @@ describe('Automatic App Version', () => {
 
   it('injects __APP_VERSION__ dynamically from package.json in vite.config.ts', () => {
     const viteCfg = fs.readFileSync(path.join(rootDir, 'vite.config.ts'), 'utf8');
+    const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')) as {
+      version: string;
+    };
     assert.match(viteCfg, /package\.json/);
     assert.match(viteCfg, /__APP_VERSION__\s*:\s*JSON\.stringify\(appVersion\)/);
-    assert.equal(viteCfg.includes('1.0.0'), false, 'vite.config.ts must not hardcode the version');
+    assert.equal(
+      viteCfg.includes(pkg.version),
+      false,
+      'vite.config.ts must not hardcode the version'
+    );
   });
 
   it('renders App Version dynamically in Settings > About App and footers with no hardcoded version literals in src/', () => {
@@ -57,11 +63,16 @@ describe('Automatic App Version', () => {
     assert.match(appShell, /formatAppVersionLabel\(/);
     assert.match(appShell, /<footer[\s\S]*formatAppVersionLabel\(/);
 
+    const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')) as {
+      version: string;
+    };
+    const escapedVersion = pkg.version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const hardcodedVersionRe = new RegExp(`\\b${escapedVersion}\\b`);
     const srcFiles = walkFiles(path.join(rootDir, 'src'));
     for (const file of srcFiles) {
       const content = fs.readFileSync(file, 'utf8');
       assert.equal(
-        /App Version\s+\d+\.\d+\.\d+/.test(content) || /\b1\.0\.0\b/.test(content),
+        /App Version\s+\d+\.\d+\.\d+/.test(content) || hardcodedVersionRe.test(content),
         false,
         `Found hardcoded version literal in ${path.relative(rootDir, file)}`
       );

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, ClipboardPaste, Loader2, Lock, Mic, MicOff, Users, X } from 'lucide-react';
+import { Camera, ClipboardPaste, ListChecks, Loader2, Lock, Mic, MicOff, Users, X } from 'lucide-react';
 import {
   CURRENCY_META,
   CurrencyCode,
@@ -64,6 +64,34 @@ interface SpeechRecognitionLike {
   onend: (() => void) | null;
 }
 
+interface ExpenseDecisionResponse {
+  model: string;
+  entryType: {
+    value: 'expense' | 'income';
+    confidence: number;
+    probabilities: { expense: number; income: number };
+  };
+  category: {
+    selected: string;
+    confidence: number;
+    topOptions: Array<{ category: string; key: string; probability: number }>;
+  };
+  isEssential: {
+    probability: number;
+    confidence: number;
+    label: 'essential' | 'discretionary' | 'uncertain';
+  };
+  reviewPriority: {
+    score: number;
+    normalized: number;
+    maxScore: number;
+    confidence: number;
+    topLevelIndex: number;
+    topLevelLabel: string;
+    probabilities: Record<string, number>;
+  };
+}
+
 export const TransactionModal: React.FC<TransactionModalProps> = ({
   open,
   onClose,
@@ -93,6 +121,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [scanStatus, setScanStatus] = useState<string | null>(null);
   const [smsOpen, setSmsOpen] = useState(false);
   const [smsText, setSmsText] = useState('');
+  const [deciding, setDeciding] = useState(false);
+  const [decisionResult, setDecisionResult] = useState<ExpenseDecisionResponse | null>(null);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
 
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -113,6 +144,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setScanStatus(null);
     setSmsOpen(false);
     setSmsText('');
+    setDecisionResult(null);
+    setDecisionError(null);
     if (editing) {
       setType(editing.type);
       setVisibility(editing.visibility === 'private' ? 'private' : 'shared');
@@ -288,6 +321,50 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       }
     } catch {
       setScanStatus('Clipboard access blocked. Long-press or Ctrl+V inside the box.');
+    }
+  };
+
+  const handleSortAndCheck = async () => {
+    const trimmedNote = note.trim();
+    if (!trimmedNote) {
+      setDecisionError('Enter a note first (e.g. "Amul milk and bread" or "Monthly electricity bill").');
+      return;
+    }
+    setDeciding(true);
+    setDecisionError(null);
+    setDecisionResult(null);
+    try {
+      const numericAmount = Number(amount);
+      const res = await fetch(apiUrl('/api/ai/decide-expense'), {
+        method: 'POST',
+        headers: await getAuthHeaders(),
+        body: JSON.stringify({
+          note: trimmedNote,
+          amount: Number.isFinite(numericAmount) && numericAmount > 0 ? numericAmount : null,
+          currency,
+          typeHint: type,
+          customCategories,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDecisionError(data?.error || 'Could not evaluate this entry right now.');
+        return;
+      }
+      const parsed = data as ExpenseDecisionResponse;
+      setDecisionResult(parsed);
+
+      if (parsed.entryType.confidence >= 0.55) {
+        setType(parsed.entryType.value);
+      }
+      const targetPool = parsed.entryType.value === 'income' ? INCOME_CATEGORIES : expenseCats;
+      if (parsed.category.confidence >= 0.55 && targetPool.includes(parsed.category.selected)) {
+        setCategory(parsed.category.selected);
+      }
+    } catch {
+      setDecisionError('Could not reach the sorting service. Please try again.');
+    } finally {
+      setDeciding(false);
     }
   };
 
@@ -670,18 +747,138 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#475569] dark:text-[#CBD5E1] mb-1.5">
-              Note / Description
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-medium text-[#475569] dark:text-[#CBD5E1]">
+                Note / Description
+              </label>
+              <button
+                type="button"
+                disabled={deciding || !note.trim()}
+                onClick={handleSortAndCheck}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-[#E4EBE7] dark:border-[#232D3B] bg-[#F8FAF8] dark:bg-[#18202C] text-[#0F766E] dark:text-[#5EEAD4] hover:border-[#0F766E] transition-colors disabled:opacity-50"
+              >
+                {deciding ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <ListChecks className="w-3 h-3" />
+                )}
+                <span>{deciding ? 'Checking...' : 'Sort & Check'}</span>
+              </button>
+            </div>
             <input
               type="text"
               maxLength={200}
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => {
+                setNote(e.target.value);
+                if (decisionError) setDecisionError(null);
+              }}
               placeholder="e.g. Amul milk, Electricity bill, Metro recharge"
               className="w-full px-3.5 py-2.5 text-sm bg-[#F8FAF8] dark:bg-[#0B0F14] border border-[#E4EBE7] dark:border-[#232D3B] rounded-xl text-[#0F172A] dark:text-[#F1F5F9]"
             />
           </div>
+
+          {decisionError && (
+            <p
+              role="alert"
+              className="text-xs px-3.5 py-2.5 rounded-xl border border-[#DC2626]/30 bg-[#FEE2E2]/70 dark:bg-[#DC2626]/15 text-[#991B1B] dark:text-[#FCA5A5]"
+            >
+              {decisionError}
+            </p>
+          )}
+
+          {decisionResult && (
+            <div className="p-4 rounded-xl bg-[#F8FAF8] dark:bg-[#0B0F14] border border-[#E4EBE7] dark:border-[#232D3B] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0F172A] dark:text-[#F1F5F9]">
+                  <ListChecks className="w-3.5 h-3.5 text-[#0F766E] dark:text-[#5EEAD4]" />
+                  <span>Suggested Sort & Check</span>
+                </div>
+                <span className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] tabular-nums">
+                  {decisionResult.entryType.value === 'income' ? 'Income' : 'Expense'} ·{' '}
+                  {Math.round(decisionResult.entryType.confidence * 100)}%
+                </span>
+              </div>
+
+              {decisionResult.category.topOptions.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                    Top category matches (tap to apply)
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {decisionResult.category.topOptions.map((opt) => {
+                      const active = category === opt.category;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => {
+                            const nextType = decisionResult.entryType.value;
+                            const pool = nextType === 'income' ? INCOME_CATEGORIES : expenseCats;
+                            if (pool.includes(opt.category)) {
+                              setType(nextType);
+                              setCategory(opt.category);
+                            }
+                          }}
+                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors tabular-nums ${
+                            active
+                              ? 'bg-[#0F766E] border-[#0F766E] text-white dark:bg-[#14B8A6] dark:border-[#14B8A6] dark:text-[#042F2E]'
+                              : 'bg-white dark:bg-[#121821] border-[#E4EBE7] dark:border-[#232D3B] text-[#0F172A] dark:text-[#F1F5F9] hover:border-[#0F766E]'
+                          }`}
+                        >
+                          {opt.category} · {Math.round(opt.probability * 100)}%
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid sm:grid-cols-2 gap-3 pt-1">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-[#475569] dark:text-[#CBD5E1]">
+                      Essential vs Discretionary
+                    </span>
+                    <span className="font-semibold text-[#0F172A] dark:text-[#F1F5F9] tabular-nums">
+                      {Math.round(decisionResult.isEssential.probability * 100)}% essential
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-[#E4EBE7] dark:bg-[#232D3B] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#0F766E] dark:bg-[#14B8A6]"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, Math.round(decisionResult.isEssential.probability * 100)))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-[#475569] dark:text-[#CBD5E1]">
+                      Review Priority
+                    </span>
+                    <span className="font-semibold text-[#0F172A] dark:text-[#F1F5F9] tabular-nums">
+                      {decisionResult.reviewPriority.score.toFixed(2)} / {decisionResult.reviewPriority.maxScore}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-[#E4EBE7] dark:bg-[#232D3B] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#D97706] dark:bg-[#F59E0B]"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, Math.round(decisionResult.reviewPriority.normalized * 100)))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                {decisionResult.reviewPriority.topLevelLabel}
+              </p>
+            </div>
+          )}
 
           {error && <p className="text-xs text-[#DC2626] dark:text-[#F87171]">{error}</p>}
 

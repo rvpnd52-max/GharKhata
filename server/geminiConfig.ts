@@ -174,6 +174,30 @@ export function createGeminiClient(config: GeminiBackendConfig): GoogleGenAI | n
 }
 
 /**
+ * Instantiates a dedicated @google/genai client targeting `v1beta` for APIs that
+ * require `v1beta` on SDK 3.x (Decisions API `ai.decisions.create` and Live API
+ * `liveAi.live.connect`), while preserving strict Production Enterprise ADC isolation.
+ */
+export function createGeminiV1BetaClient(config: GeminiBackendConfig): GoogleGenAI | null {
+  if (!config.configured) {
+    return null;
+  }
+  if (config.mode === 'enterprise_adc') {
+    if (!config.project || !config.location) return null;
+    return new GoogleGenAI({
+      enterprise: true,
+      project: config.project,
+      location: config.location,
+    });
+  }
+  return new GoogleGenAI({
+    apiKey: config.apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
+/**
  * Maps upstream Gemini errors to safe HTTP status codes and user-facing messages
  * without leaking secrets, tokens, stack traces, or user financial data.
  */

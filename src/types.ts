@@ -245,6 +245,7 @@ export type AppView =
   | 'goals'
   | 'staff'
   | 'bills'
+  | 'translate'
   | 'family';
 
 export const CURRENCY_META: Record<CurrencyCode, { symbol: string; locale: string; label: string }> = {
@@ -637,6 +638,7 @@ export const UI_LABELS: Record<LanguageCode, Record<AppView | 'addEntry' | 'voic
     goals: 'Savings Goals',
     staff: 'Domestic Help',
     bills: 'Bills & Warranties',
+    translate: 'Live Translate',
     family: 'Family & Homes',
     addEntry: 'Add Entry',
     voiceEntry: 'Voice Entry',
@@ -653,6 +655,7 @@ export const UI_LABELS: Record<LanguageCode, Record<AppView | 'addEntry' | 'voic
     goals: 'Bachat Goals',
     staff: 'Staff Muster',
     bills: 'Bills & Warranty',
+    translate: 'Live Anuvad',
     family: 'Parivar & Ghar',
     addEntry: 'Entry Jodein',
     voiceEntry: 'Bol Kar Likhein',
@@ -669,6 +672,7 @@ export const UI_LABELS: Record<LanguageCode, Record<AppView | 'addEntry' | 'voic
     goals: 'Metas',
     staff: 'Personal',
     bills: 'Facturas',
+    translate: 'Traducir en Vivo',
     family: 'Familia y Hogares',
     addEntry: 'Agregar',
     voiceEntry: 'Voz',
@@ -685,6 +689,7 @@ export const UI_LABELS: Record<LanguageCode, Record<AppView | 'addEntry' | 'voic
     goals: 'Objectifs',
     staff: 'Personnel',
     bills: 'Factures',
+    translate: 'Traduction',
     family: 'Famille et Foyers',
     addEntry: 'Ajouter',
     voiceEntry: 'Voix',

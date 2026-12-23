@@ -41,9 +41,12 @@ import {
 import { createRateLimiter } from './server/rateLimit.ts';
 import {
   createGeminiClient,
+  createGeminiV1BetaClient,
   mapGeminiError,
   resolveGeminiBackendConfig,
 } from './server/geminiConfig.ts';
+import { evaluateExpenseDecision } from './server/decisionService.ts';
+import { attachLiveTranslateWebSocket } from './server/liveTranslate.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -142,6 +145,8 @@ if (geminiConfig.warning) {
   console.warn(`[Gemini Config] ${geminiConfig.warning}`);
 }
 const ai = createGeminiClient(geminiConfig);
+const decisionsAi = createGeminiV1BetaClient(geminiConfig);
+const liveAi = createGeminiV1BetaClient(geminiConfig);
 
 const PREMIUM_INR_YEARLY = Math.max(99, Number(process.env.PRICE_PREMIUM_INR_YEARLY || 499));
 const FAMILY_PRO_INR_YEARLY = Math.max(99, Number(process.env.PRICE_FAMILY_PRO_INR_YEARLY || 799));
@@ -355,6 +360,68 @@ app.post('/api/ai/scan-receipt', requireFirebaseAuth, aiLimiter, async (req: Aut
     res.status(safeErr.httpStatus).json({
       error: safeErr.message,
       errorCode: safeErr.errorCode,
+    });
+  }
+});
+
+// Server-side Gemini Decisions API (sort category/type, essentiality probability, review priority rubric)
+app.post('/api/ai/decide-expense', requireFirebaseAuth, aiLimiter, async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!decisionsAi || !geminiConfig.configured) {
+      res.status(503).json({
+        error: 'Smart sorting is temporarily unavailable right now.',
+        errorCode: 'AI_UNAVAILABLE',
+      });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const note = typeof body.note === 'string' ? body.note.trim() : '';
+    if (!note || note.length > 500) {
+      res.status(400).json({
+        error: 'Enter a short note (1–500 characters) to sort and check.',
+      });
+      return;
+    }
+
+    const rawAmount = body.amount;
+    const amount =
+      typeof rawAmount === 'number' && Number.isFinite(rawAmount) && rawAmount > 0
+        ? rawAmount
+        : typeof rawAmount === 'string' && rawAmount.trim() && Number.isFinite(Number(rawAmount)) && Number(rawAmount) > 0
+        ? Number(rawAmount)
+        : null;
+    const currency =
+      typeof body.currency === 'string' && /^[A-Z]{3}$/.test(body.currency.trim())
+        ? body.currency.trim()
+        : 'INR';
+    const typeHint: 'expense' | 'income' = body.typeHint === 'income' ? 'income' : 'expense';
+    const customCategories = Array.isArray(body.customCategories)
+      ? body.customCategories.filter((c: unknown): c is string => typeof c === 'string').slice(0, 12)
+      : [];
+
+    const result = await evaluateExpenseDecision(decisionsAi, {
+      note,
+      amount,
+      currency,
+      typeHint,
+      customCategories,
+    });
+    res.json(result);
+  } catch (err) {
+    const errWithStatus = err as Error & { status?: number };
+    const safeErr = mapGeminiError(
+      err,
+      'Could not evaluate this entry right now. Please try again.'
+    );
+    const httpStatus =
+      typeof errWithStatus.status === 'number' && errWithStatus.status === 400
+        ? 400
+        : safeErr.httpStatus;
+    console.error(`[AI decide-expense] errorCode=${safeErr.errorCode} status=${httpStatus}`);
+    res.status(httpStatus).json({
+      error: httpStatus === 400 ? errWithStatus.message : safeErr.message,
+      errorCode: httpStatus === 400 ? 'DECISION_BLOCKED' : safeErr.errorCode,
     });
   }
 });
@@ -984,6 +1051,27 @@ async function startServer() {
     console.log(`GharKhata server running on http://0.0.0.0:${PORT}`);
   });
 
+  const liveWss = attachLiveTranslateWebSocket(server, {
+    getLiveClient: () => liveAi,
+    isConfigured: () => geminiConfig.configured,
+    verifyToken: async (token: string) => {
+      if (!firebaseProjectId) {
+        throw new Error('Firebase project ID missing');
+      }
+      if (isProdFirebaseBackend) {
+        if (!adminServices.enabled || !adminServices.auth) {
+          throw new Error('Firebase Admin Auth unavailable');
+        }
+        const decoded = await adminServices.auth.verifyIdToken(token);
+        if (!decoded || typeof decoded.uid !== 'string' || !decoded.uid.trim()) {
+          throw new Error('Invalid UID');
+        }
+        return;
+      }
+      await verifyFirebaseIdToken(token, firebaseProjectId);
+    },
+  });
+
   let shuttingDown = false;
   const shutdown = (signal: string) => {
     if (shuttingDown) return;
@@ -994,6 +1082,14 @@ async function startServer() {
       process.exit(1);
     }, 9000);
     forceTimer.unref();
+    for (const client of liveWss.clients) {
+      try {
+        client.close(1001, 'Server shutting down');
+      } catch {
+        // ignore close failure during shutdown
+      }
+    }
+    liveWss.close();
     server.close((err) => {
       clearTimeout(forceTimer);
       if (err) {

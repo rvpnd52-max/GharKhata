@@ -1,9 +1,11 @@
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
+import { initPWAInstallCapture } from './hooks/usePWAInstall';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
+initPWAInstallCapture();
 registerSW({ immediate: true });
 
 createRoot(document.getElementById('root')!).render(

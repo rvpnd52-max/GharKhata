@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../firebase';
 import { formatAppVersionLabel } from '../utils/appVersion';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   ACCOUNT_DELETE_CONFIRM_PHRASE,
   type AccountDeletionReadiness,
@@ -909,9 +910,12 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
             </p>
           </div>
         </div>
-        <span className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8] tabular-nums">
-          {formatAppVersionLabel()}
-        </span>
+        <div className="flex items-center gap-3 shrink-0">
+          <PWAInstallButton />
+          <span className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8] tabular-nums">
+            {formatAppVersionLabel()}
+          </span>
+        </div>
       </section>
     </div>
   );
