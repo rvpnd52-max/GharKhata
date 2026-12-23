@@ -550,21 +550,32 @@ export function selectBestEntitlement(
 // ------------------------------------------------------------------
 let cachedCerts: Record<string, string> = {};
 let cachedCertsExpiresAt = 0;
+let lastCertsFetchAt = 0;
 
-async function fetchGoogleAuthCerts(): Promise<Record<string, string>> {
+function makeAuthError(code: string, message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
+}
+
+async function fetchGoogleAuthCerts(forceRefresh = false): Promise<Record<string, string>> {
   const now = Date.now();
-  if (Object.keys(cachedCerts).length > 0 && now < cachedCertsExpiresAt) {
+  if (!forceRefresh && Object.keys(cachedCerts).length > 0 && now < cachedCertsExpiresAt) {
+    return cachedCerts;
+  }
+  if (forceRefresh && Object.keys(cachedCerts).length > 0 && now - lastCertsFetchAt < 60_000) {
     return cachedCerts;
   }
   const resp = await fetch('https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com');
   if (!resp.ok) {
-    throw new Error('Could not fetch Firebase Auth signing certificates.');
+    throw makeAuthError('auth/certs-unavailable', 'Could not fetch Firebase Auth signing certificates.');
   }
   const certs = (await resp.json()) as Record<string, string>;
   const cacheControl = resp.headers.get('cache-control') || '';
   const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
   const ttlSec = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) : 3600;
   cachedCerts = certs;
+  lastCertsFetchAt = now;
   cachedCertsExpiresAt = now + ttlSec * 1000;
   return certs;
 }
@@ -580,32 +591,11 @@ export async function verifyFirebaseIdToken(
   expectedProjectId: string
 ): Promise<{ uid: string; email?: string; emailVerified: boolean; authTimeSec?: number }> {
   const parts = token.split('.');
-  if (parts.length !== 3) throw new Error('Malformed Firebase ID token.');
+  if (parts.length !== 3) throw makeAuthError('auth/argument-error', 'Malformed Firebase ID token.');
   const [headerB64, payloadB64, sigB64] = parts;
 
-  const header = JSON.parse(base64UrlToBuffer(headerB64).toString('utf8')) as {
-    alg?: string;
-    kid?: string;
-  };
-  if (header.alg !== 'RS256' || !header.kid) {
-    throw new Error('Unsupported token algorithm or missing key ID.');
-  }
-
-  const certs = await fetchGoogleAuthCerts();
-  const certPem = certs[header.kid];
-  if (!certPem) {
-    throw new Error('Unknown Firebase signing key.');
-  }
-
-  const verifier = crypto.createVerify('RSA-SHA256');
-  verifier.update(`${headerB64}.${payloadB64}`);
-  verifier.end();
-  const validSig = verifier.verify(certPem, base64UrlToBuffer(sigB64));
-  if (!validSig) {
-    throw new Error('Invalid Firebase ID token signature.');
-  }
-
-  const payload = JSON.parse(base64UrlToBuffer(payloadB64).toString('utf8')) as {
+  let header: { alg?: string; kid?: string };
+  let payload: {
     aud?: string;
     iss?: string;
     sub?: string;
@@ -615,20 +605,50 @@ export async function verifyFirebaseIdToken(
     email?: string;
     email_verified?: boolean;
   };
+  try {
+    header = JSON.parse(base64UrlToBuffer(headerB64).toString('utf8')) as typeof header;
+    payload = JSON.parse(base64UrlToBuffer(payloadB64).toString('utf8')) as typeof payload;
+  } catch {
+    throw makeAuthError('auth/argument-error', 'Malformed Firebase ID token.');
+  }
+
+  if (header.alg !== 'RS256' || !header.kid) {
+    throw makeAuthError('auth/argument-error', 'Unsupported token algorithm or missing key ID.');
+  }
+
+  let certs = await fetchGoogleAuthCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    certs = await fetchGoogleAuthCerts(true);
+    certPem = certs[header.kid];
+  }
+  if (!certPem) {
+    throw makeAuthError('auth/unknown-signing-key', 'Unknown Firebase signing key.');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const validSig = verifier.verify(certPem, base64UrlToBuffer(sigB64));
+  if (!validSig) {
+    throw makeAuthError('auth/invalid-signature', 'Invalid Firebase ID token signature.');
+  }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  if (payload.aud !== expectedProjectId) throw new Error('Token audience mismatch.');
+  if (payload.aud !== expectedProjectId) {
+    throw makeAuthError('auth/invalid-audience', 'Token audience mismatch.');
+  }
   if (payload.iss !== `https://securetoken.google.com/${expectedProjectId}`) {
-    throw new Error('Token issuer mismatch.');
+    throw makeAuthError('auth/invalid-issuer', 'Token issuer mismatch.');
   }
   if (!payload.sub || typeof payload.sub !== 'string' || payload.sub.length > 128) {
-    throw new Error('Missing token subject.');
+    throw makeAuthError('auth/argument-error', 'Missing token subject.');
   }
   if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
-    throw new Error('Firebase ID token has expired.');
+    throw makeAuthError('auth/id-token-expired', 'Firebase ID token has expired.');
   }
   if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) {
-    throw new Error('Token issued-at timestamp is invalid.');
+    throw makeAuthError('auth/invalid-iat', 'Token issued-at timestamp is invalid.');
   }
 
   return {

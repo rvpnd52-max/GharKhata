@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Home,
+  Info,
   LogOut,
   Moon,
   Plus,
@@ -15,6 +16,7 @@ import {
   Users,
 } from 'lucide-react';
 import { auth } from '../firebase';
+import { formatAppVersionLabel } from '../utils/appVersion';
 import {
   ACCOUNT_DELETE_CONFIRM_PHRASE,
   type AccountDeletionReadiness,
@@ -892,6 +894,24 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
             </div>
           )}
         </div>
+      </section>
+
+      {/* About App */}
+      <section className="bg-white dark:bg-[#121821] border border-[#E4EBE7] dark:border-[#232D3B] rounded-2xl fintech-card p-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <Info className="w-4 h-4 text-[#0F766E] dark:text-[#5EEAD4] mt-0.5 shrink-0" />
+          <div>
+            <h2 className="text-base font-semibold font-display text-[#0F172A] dark:text-[#F1F5F9]">
+              About App
+            </h2>
+            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-0.5">
+              GharKhata · Shared Family Expense Tracker
+            </p>
+          </div>
+        </div>
+        <span className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8] tabular-nums">
+          {formatAppVersionLabel()}
+        </span>
       </section>
     </div>
   );

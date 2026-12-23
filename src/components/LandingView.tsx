@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, BarChart3, CalendarCheck, ShieldCheck, Users } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
+import { formatAppVersionLabel } from '../utils/appVersion';
 
 interface LandingViewProps {
   onSignIn: () => Promise<void>;
@@ -147,7 +148,11 @@ export const LandingView: React.FC<LandingViewProps> = ({ onSignIn, signingIn, a
       </main>
 
       <footer className="w-full max-w-[1280px] mx-auto px-6 md:px-10 py-6 border-t border-[#E4EBE7] dark:border-[#232D3B] flex flex-wrap items-center justify-between gap-4 text-xs text-[#64748B] dark:text-[#94A3B8]">
-        <span>GharKhata · Shared Family Expense Tracker</span>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span>GharKhata · Shared Family Expense Tracker</span>
+          <span aria-hidden="true">·</span>
+          <span className="tabular-nums">{formatAppVersionLabel()}</span>
+        </div>
         <div className="flex flex-wrap items-center gap-4">
           <a href="/privacy.html" className="hover:text-[#0F766E] dark:hover:text-[#5EEAD4] transition-colors">
             Privacy Policy

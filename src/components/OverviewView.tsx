@@ -51,7 +51,6 @@ import {
   shiftMonthKey,
   TransactionItem,
 } from '../types';
-import { BudgetAssistantCard } from './BudgetAssistantCard';
 
 interface OverviewViewProps {
   monthKey: string;
@@ -409,15 +408,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </section>
       )}
-
-      {/* GharKhata AI Monthly Budget Assistant */}
-      <BudgetAssistantCard
-        monthKey={monthKey}
-        currency={currency}
-        monthlyBudget={monthlyBudget}
-        totalIncome={totals.income}
-        expenses={monthTx.filter((t) => t.type === 'expense')}
-      />
 
       {/* Visual Insights Row: Category Breakdown Donut + Horizontal Bars AND 6-Month Cashflow */}
       <section className="grid lg:grid-cols-12 gap-6">

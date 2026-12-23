@@ -22,6 +22,7 @@ export interface SafeGeminiError {
   httpStatus: number;
   errorCode:
     | 'AI_QUOTA_EXCEEDED'
+    | 'AI_BILLING_REQUIRED'
     | 'AI_AUTH_ERROR'
     | 'AI_PERMISSION_DENIED'
     | 'AI_MODEL_UNAVAILABLE'
@@ -191,6 +192,19 @@ export function mapGeminiError(err: unknown, fallbackMessage: string): SafeGemin
       ? errObj.message
       : String(err ?? '');
   const upper = rawMsg.toUpperCase();
+
+  if (
+    numericStatus === 402 ||
+    upper.includes('PREPAYMENT CREDITS ARE DEPLETED') ||
+    upper.includes('CREDITS ARE DEPLETED') ||
+    /\b402\b/.test(upper)
+  ) {
+    return {
+      httpStatus: 402,
+      errorCode: 'AI_BILLING_REQUIRED',
+      message: 'AI assistant credits are depleted for this project. Please add credits or update billing to continue.',
+    };
+  }
 
   if (numericStatus === 429 || upper.includes('RESOURCE_EXHAUSTED') || upper.includes('QUOTA') || /\b429\b/.test(upper)) {
     return {

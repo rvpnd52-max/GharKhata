@@ -27,7 +27,17 @@ export default defineConfig(({mode}) => {
     );
   }
 
+  const pkgJsonPath = path.resolve(__dirname, 'package.json');
+  const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as {version?: string};
+  const appVersion = typeof pkgJson.version === 'string' ? pkgJson.version.trim() : '';
+  if (!appVersion) {
+    throw new Error('[App Version] Missing or empty "version" field in package.json.');
+  }
+
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+    },
     plugins: [
       {
         name: 'firebase-env-isolation',

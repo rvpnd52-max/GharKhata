@@ -102,7 +102,15 @@ test('createGeminiClient initializes @google/genai 2.32.0 Enterprise ADC client 
   assert.equal((client as unknown as { apiKey?: string }).apiKey, undefined);
 });
 
-test('mapGeminiError classifies 401, 403, 429, 404, and generic failures without leaking internals', () => {
+test('mapGeminiError classifies 401, 402, 403, 429, 404, and generic failures without leaking internals', () => {
+  const e402 = mapGeminiError(
+    { status: 402, message: '402 Your prepayment credits are depleted. Go to https://aistudio.google.com/billing' },
+    'fallback'
+  );
+  assert.equal(e402.httpStatus, 402);
+  assert.equal(e402.errorCode, 'AI_BILLING_REQUIRED');
+  assert.ok(!e402.message.includes('aistudio.google.com'));
+
   const e429 = mapGeminiError({ status: 429, message: 'RESOURCE_EXHAUSTED secret=abc' }, 'fallback');
   assert.equal(e429.httpStatus, 429);
   assert.equal(e429.errorCode, 'AI_QUOTA_EXCEEDED');

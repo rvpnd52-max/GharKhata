@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
 import { isPermissionDeniedError } from './utils/validation';
+import { formatAppVersionLabel } from './utils/appVersion';
 import {
   addBillItem,
   addGoal,
@@ -1007,7 +1008,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1220px] mx-auto px-4 md:px-8 py-8 pb-24 lg:pb-12">
+        <main className="flex-1 w-full max-w-[1220px] mx-auto px-4 md:px-8 py-8 pb-8 lg:pb-10">
           <IOSInstallHintBanner />
           <TrialExpiryBanner
             billing={billing}
@@ -1327,6 +1328,11 @@ export default function App() {
             />
           )}
         </main>
+
+        <footer className="w-full max-w-[1220px] mx-auto px-4 md:px-8 pt-4 pb-24 lg:pb-6 lg:pr-48 border-t border-[#E4EBE7] dark:border-[#232D3B] flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+          <span>GharKhata · Shared Family Expense Tracker</span>
+          <span className="tabular-nums">{formatAppVersionLabel()}</span>
+        </footer>
 
         {/* Compact mobile bottom nav (5 primary destinations) */}
         <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-white dark:bg-[#121821] border-t border-[#E4EBE7] dark:border-[#232D3B] grid grid-cols-5">

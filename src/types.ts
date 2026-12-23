@@ -589,7 +589,7 @@ export const PLAN_COMPARISON_ROWS: Array<{
   { label: 'Advanced category budgets', free: false, premium: true, family_pro: true },
   { label: 'Savings goals tracker', free: false, premium: true, family_pro: true },
   { label: 'Bills & warranty vault', free: false, premium: true, family_pro: true },
-  { label: 'AI budget coach & receipt OCR', free: false, premium: true, family_pro: true },
+  { label: 'Voice entry & receipt OCR', free: false, premium: true, family_pro: true },
   { label: 'CSV & JSON data exports', free: true, premium: true, family_pro: true },
   { label: 'Family member-wise reports', free: false, premium: false, family_pro: true },
   { label: 'Owner / Admin / Member roles', free: false, premium: false, family_pro: true },

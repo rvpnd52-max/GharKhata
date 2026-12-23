@@ -25,18 +25,53 @@ export const firebaseEnvironment = resolvedFirebase.environment;
 export const firebaseProjectId = resolvedFirebase.projectId;
 export const firebaseDatabaseId = resolvedFirebase.databaseId;
 
-export async function getAuthHeaders(): Promise<Record<string, string>> {
+export async function getAuthHeaders(forceRefresh = false): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  try {
+    await auth.authStateReady();
+  } catch {
+    // Proceed with currentUser if readiness check throws
+  }
   const user = auth.currentUser;
   if (user) {
     try {
-      const token = await user.getIdToken();
+      const token = await user.getIdToken(forceRefresh);
       if (token) headers.Authorization = `Bearer ${token}`;
     } catch {
-      // Leave unauthenticated header absent; server will reject protected endpoints with 401
+      // Leave Authorization header absent; server will reject protected endpoints with 401
     }
   }
   return headers;
+}
+
+/**
+ * Fetches a protected backend endpoint with a Firebase ID token.
+ * If the server responds with 401 and a user is signed in, force-refreshes the ID token
+ * and retries once so expired or stale cached browser tokens recover automatically.
+ */
+export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const mergeHeaders = (authHeaders: Record<string, string>): Headers => {
+    const merged = new Headers(init.headers);
+    if (!merged.has('Content-Type') && authHeaders['Content-Type']) {
+      merged.set('Content-Type', authHeaders['Content-Type']);
+    }
+    if (authHeaders.Authorization) {
+      merged.set('Authorization', authHeaders.Authorization);
+    }
+    return merged;
+  };
+
+  const initialHeaders = await getAuthHeaders(false);
+  const resp = await fetch(input, { ...init, headers: mergeHeaders(initialHeaders) });
+  if (resp.status !== 401 || !auth.currentUser) {
+    return resp;
+  }
+
+  const refreshedHeaders = await getAuthHeaders(true);
+  if (!refreshedHeaders.Authorization || refreshedHeaders.Authorization === initialHeaders.Authorization) {
+    return resp;
+  }
+  return fetch(input, { ...init, headers: mergeHeaders(refreshedHeaders) });
 }
 
 export enum OperationType {

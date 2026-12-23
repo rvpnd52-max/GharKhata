@@ -36,3 +36,5 @@ declare module 'virtual:firebase-dev-config' {
   const devFirebaseConfig: DevFirebaseConfigFile | null;
   export default devFirebaseConfig;
 }
+
+declare const __APP_VERSION__: string;
