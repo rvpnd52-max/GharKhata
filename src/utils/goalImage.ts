@@ -261,6 +261,8 @@ export async function resolveGoalImage(goalName: string, theme: GoalTheme): Prom
   if (pending) return pending;
 
   const promise = (async () => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 6_000);
     try {
       const params = new URLSearchParams({
         action: 'query',
@@ -274,7 +276,7 @@ export async function resolveGoalImage(goalName: string, theme: GoalTheme): Prom
         origin: '*',
       });
       const resp = await fetch(`https://en.wikipedia.org/w/api.php?${params.toString()}`, {
-        signal: AbortSignal.timeout(6_000),
+        signal: controller.signal,
       });
       if (!resp.ok) return fallback;
 
@@ -295,6 +297,7 @@ export async function resolveGoalImage(goalName: string, theme: GoalTheme): Prom
     } catch {
       return fallback;
     } finally {
+      clearTimeout(timeoutId);
       inFlightRequests.delete(cacheKey);
     }
   })();

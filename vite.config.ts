@@ -27,7 +27,7 @@ async function prerenderLandingHtml(appVersion: string): Promise<string> {
           );
         }
       `,
-      resolveDir: __dirname,
+      resolveDir: import.meta.dirname,
       loader: 'tsx',
       sourcefile: 'prerender-entry.tsx',
     },
@@ -76,7 +76,7 @@ export default defineConfig(({mode}) => {
     );
   }
 
-  const pkgJsonPath = path.resolve(__dirname, 'package.json');
+  const pkgJsonPath = path.resolve(import.meta.dirname, 'package.json');
   const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as {version?: string};
   const appVersion = typeof pkgJson.version === 'string' ? pkgJson.version.trim() : '';
   if (!appVersion) {
@@ -104,7 +104,7 @@ export default defineConfig(({mode}) => {
             // Production builds MUST NEVER bundle the development firebase-applet-config.json
             return 'export default null;';
           }
-          const devCfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+          const devCfgPath = path.resolve(import.meta.dirname, 'firebase-applet-config.json');
           if (!fs.existsSync(devCfgPath)) {
             return 'export default null;';
           }
@@ -125,7 +125,7 @@ export default defineConfig(({mode}) => {
           }
           const projId = (env.VITE_FIREBASE_PROJECT_ID || '').trim();
           const dbId = (env.VITE_FIREBASE_DATABASE_ID || '').trim() || PROD_FIRESTORE_DATABASE_ID;
-          const devCfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+          const devCfgPath = path.resolve(import.meta.dirname, 'firebase-applet-config.json');
           if (fs.existsSync(devCfgPath)) {
             const devCfg = JSON.parse(fs.readFileSync(devCfgPath, 'utf8')) as {
               projectId?: string;
@@ -301,8 +301,8 @@ export default defineConfig(({mode}) => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -318,7 +318,7 @@ export default defineConfig(({mode}) => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
