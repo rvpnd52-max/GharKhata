@@ -46,7 +46,13 @@ export type BillingLifecycleStatus =
   | 'unknown';
 
 export type RenewalStatus = 'auto_renewing' | 'non_renewing' | 'canceled' | 'paused' | 'expired' | 'pending' | 'unknown';
-export type VerificationSource = 'google_play_api_v3' | 'google_play_rtdn' | 'web_webhook' | 'none';
+export type VerificationSource =
+  | 'google_play_api_v3'
+  | 'google_play_rtdn'
+  | 'razorpay_api'
+  | 'razorpay_webhook'
+  | 'web_webhook'
+  | 'none';
 
 export interface BillingState {
   plan: SubscriptionPlan;
@@ -245,7 +251,6 @@ export type AppView =
   | 'goals'
   | 'staff'
   | 'bills'
-  | 'translate'
   | 'family';
 
 export const CURRENCY_META: Record<CurrencyCode, { symbol: string; locale: string; label: string }> = {
@@ -325,9 +330,12 @@ export const QUICK_CATEGORY_CHIPS: { label: string; category: string }[] = [
   { label: 'Other', category: 'Other' },
 ];
 
-export const GOAL_IMAGES: Partial<Record<GoalTheme, string>> = {
+export const GOAL_IMAGES: Record<GoalTheme, string> = {
   travel: '/src/assets/images/goal_family_travel_1797673827873.jpg',
   home: '/src/assets/images/goal_home_interior_1797673826995.jpg',
+  emergency: '/src/assets/images/goal_emergency_fund_1798183629090.jpg',
+  education: '/src/assets/images/goal_education_fund_1798183629439.jpg',
+  festival: '/src/assets/images/goal_festival_gifts_1798183630013.jpg',
 };
 
 export function formatMoney(amount: number, currency: CurrencyCode, compact = false): string {
@@ -481,7 +489,7 @@ export function parseVoiceExpense(raw: string): {
   return { type, amount: amount && amount > 0 ? amount : null, category, paymentMode, note: text.slice(0, 120) };
 }
 
-export function exportTransactionsCsv(list: TransactionItem[], name: string): void {
+export function buildTransactionsCsv(list: TransactionItem[]): string {
   const head = ['Date', 'Type', 'Category', 'Amount', 'Payment Mode', 'Member', 'Note', 'Receipt'];
   const esc = (val: string | number | undefined) => {
     const s = String(val ?? '');
@@ -490,7 +498,11 @@ export function exportTransactionsCsv(list: TransactionItem[], name: string): vo
   const body = list.map((t) =>
     [t.date, t.type, t.category, t.amount, t.paymentMode, t.memberName, t.note, t.receiptRef || ''].map(esc).join(',')
   );
-  const blob = new Blob([[head.join(','), ...body].join('\n')], { type: 'text/csv;charset=utf-8;' });
+  return [head.join(','), ...body].join('\n');
+}
+
+export function exportTransactionsCsv(list: TransactionItem[], name: string): void {
+  const blob = new Blob([buildTransactionsCsv(list)], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
   const url = URL.createObjectURL(blob);
   link.href = url;
@@ -638,7 +650,6 @@ export const UI_LABELS: Record<LanguageCode, Record<AppView | 'addEntry' | 'voic
     goals: 'Savings Goals',
     staff: 'Domestic Help',
     bills: 'Bills & Warranties',
-    translate: 'Live Translate',
     family: 'Family & Homes',
     addEntry: 'Add Entry',
     voiceEntry: 'Voice Entry',
@@ -655,7 +666,6 @@ export const UI_LABELS: Record<LanguageCode, Record<AppView | 'addEntry' | 'voic
     goals: 'Bachat Goals',
     staff: 'Staff Muster',
     bills: 'Bills & Warranty',
-    translate: 'Live Anuvad',
     family: 'Parivar & Ghar',
     addEntry: 'Entry Jodein',
     voiceEntry: 'Bol Kar Likhein',
@@ -672,7 +682,6 @@ export const UI_LABELS: Record<LanguageCode, Record<AppView | 'addEntry' | 'voic
     goals: 'Metas',
     staff: 'Personal',
     bills: 'Facturas',
-    translate: 'Traducir en Vivo',
     family: 'Familia y Hogares',
     addEntry: 'Agregar',
     voiceEntry: 'Voz',
@@ -689,7 +698,6 @@ export const UI_LABELS: Record<LanguageCode, Record<AppView | 'addEntry' | 'voic
     goals: 'Objectifs',
     staff: 'Personnel',
     bills: 'Factures',
-    translate: 'Traduction',
     family: 'Famille et Foyers',
     addEntry: 'Ajouter',
     voiceEntry: 'Voix',

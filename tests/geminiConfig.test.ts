@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   createGeminiClient,
+  createGeminiV1BetaClient,
   DEFAULT_GEMINI_MODEL,
   mapGeminiError,
   PRODUCTION_GEMINI_LOCATION,
@@ -134,4 +135,34 @@ test('mapGeminiError classifies 401, 402, 403, 429, 404, and generic failures wi
   assert.equal(eOther.errorCode, 'AI_UPSTREAM_ERROR');
   assert.equal(eOther.message, 'Safe fallback');
   assert.ok(!eOther.message.includes('50000'));
+});
+
+test('createGeminiV1BetaClient uses v1beta in dev and Enterprise ADC without apiKey in prod', () => {
+  const devCfg = resolveGeminiBackendConfig({
+    isProdBackend: false,
+    geminiApiKey: 'dev_test_key_placeholder',
+  });
+  const devClient = createGeminiV1BetaClient(devCfg);
+  assert.ok(devClient);
+  assert.equal(typeof devClient.decisions?.create, 'function');
+  assert.equal((devClient as unknown as { vertexai?: boolean }).vertexai, false);
+
+  const prodCfg = resolveGeminiBackendConfig({
+    isProdBackend: true,
+    googleCloudProject: PRODUCTION_GEMINI_PROJECT_ID,
+    googleCloudLocation: 'global',
+    useEnterpriseFlag: 'true',
+    geminiApiKey: 'must-be-ignored',
+  });
+  const prodClient = createGeminiV1BetaClient(prodCfg);
+  assert.ok(prodClient);
+  assert.equal(typeof prodClient.decisions?.create, 'function');
+  assert.equal((prodClient as unknown as { vertexai?: boolean }).vertexai, true);
+  assert.equal((prodClient as unknown as { apiKey?: string }).apiKey, undefined);
+
+  const unsetCfg = resolveGeminiBackendConfig({
+    isProdBackend: false,
+    geminiApiKey: '',
+  });
+  assert.equal(createGeminiV1BetaClient(unsetCfg), null);
 });

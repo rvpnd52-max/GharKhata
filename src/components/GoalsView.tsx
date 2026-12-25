@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import {
   CURRENCY_META,
@@ -9,6 +9,7 @@ import {
   GoalTheme,
   SavingsGoal,
 } from '../types';
+import { resolveGoalImage } from '../utils/goalImage';
 
 interface GoalsViewProps {
   currency: CurrencyCode;
@@ -24,6 +25,50 @@ const THEME_LABELS: Record<GoalTheme, string> = {
   emergency: 'Emergency Reserve',
   education: 'Education',
   festival: 'Festival & Gifts',
+};
+
+const GoalCardImage: React.FC<{ name: string; theme: GoalTheme; className?: string }> = ({
+  name,
+  theme,
+  className = 'aspect-[4/3] w-full bg-[#E8ECEF] dark:bg-[#18202C] overflow-hidden',
+}) => {
+  const fallback = GOAL_IMAGES[theme] || GOAL_IMAGES.travel;
+  const [src, setSrc] = useState<string>(fallback);
+
+  useEffect(() => {
+    let active = true;
+    setSrc(fallback);
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const timer = window.setTimeout(() => {
+      resolveGoalImage(trimmed, theme).then((resolved) => {
+        if (active && resolved) {
+          setSrc(resolved);
+        }
+      });
+    }, trimmed.length > 0 ? 120 : 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [name, theme, fallback]);
+
+  return (
+    <div className={className}>
+      <img
+        src={src}
+        alt={name || THEME_LABELS[theme]}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => {
+          if (src !== fallback) {
+            setSrc(fallback);
+          }
+        }}
+        className="w-full h-full object-cover transition-opacity duration-300"
+      />
+    </div>
+  );
 };
 
 export const GoalsView: React.FC<GoalsViewProps> = ({
@@ -164,21 +209,35 @@ export const GoalsView: React.FC<GoalsViewProps> = ({
               className="w-full px-3.5 py-2 text-sm bg-[#F8FAF8] dark:bg-[#0B0F14] border border-[#E4EBE7] dark:border-[#232D3B] rounded-lg text-[#0F172A] dark:text-[#F1F5F9]"
             />
           </div>
-          <div className="sm:col-span-2 lg:col-span-5 flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={() => setShowNew(false)}
-              className="px-4 py-2 text-sm font-medium text-[#475569] dark:text-[#CBD5E1] hover:bg-[#F1F5F3] dark:hover:bg-[#18202C] rounded-lg"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-5 py-2 text-sm font-semibold bg-[#0F766E] hover:bg-[#0D645E] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#042F2E] rounded-lg disabled:opacity-60"
-            >
-              {saving ? 'Creating...' : 'Create Goal'}
-            </button>
+          <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center justify-between gap-4 pt-1">
+            <div className="flex items-center gap-3">
+              <GoalCardImage
+                name={name}
+                theme={theme}
+                className="w-16 h-12 rounded-lg bg-[#E8ECEF] dark:bg-[#18202C] overflow-hidden shrink-0 border border-[#E4EBE7] dark:border-[#232D3B]"
+              />
+              <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
+                {name.trim()
+                  ? `Photo matches "${name.trim()}"`
+                  : 'Enter a place or item (e.g. Goa, Dubai, Car) for a matching photo.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowNew(false)}
+                className="px-4 py-2 text-sm font-medium text-[#475569] dark:text-[#CBD5E1] hover:bg-[#F1F5F3] dark:hover:bg-[#18202C] rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-5 py-2 text-sm font-semibold bg-[#0F766E] hover:bg-[#0D645E] dark:bg-[#14B8A6] dark:hover:bg-[#2DD4BF] text-white dark:text-[#042F2E] rounded-lg disabled:opacity-60"
+              >
+                {saving ? 'Creating...' : 'Create Goal'}
+              </button>
+            </div>
           </div>
         </form>
       )}
@@ -191,29 +250,13 @@ export const GoalsView: React.FC<GoalsViewProps> = ({
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
           {goals.map((g) => {
             const pct = Math.min(100, Math.round((g.savedAmount / Math.max(g.targetAmount, 1)) * 100));
-            const img = GOAL_IMAGES[g.theme];
             const complete = g.savedAmount >= g.targetAmount;
             return (
               <article
                 key={g.id}
                 className="bg-white dark:bg-[#121821] border border-[#E4EBE7] dark:border-[#232D3B] rounded-2xl fintech-card overflow-hidden flex flex-col"
               >
-                {img ? (
-                  <div className="aspect-[4/3] w-full bg-[#E8ECEF] dark:bg-[#18202C] overflow-hidden">
-                    <img
-                      src={img}
-                      alt={g.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                ) : (
-                  <div className="h-28 w-full bg-gradient-to-br from-[#E6F4F2] to-[#DCE8E1] dark:from-[#122019] dark:to-[#18222C] px-6 flex items-end pb-4">
-                    <span className="text-3xl font-bold font-mono tabular-nums text-[#0F766E] dark:text-[#5EEAD4]">
-                      {pct}%
-                    </span>
-                  </div>
-                )}
+                <GoalCardImage name={g.name} theme={g.theme} />
 
                 <div className="p-6 flex-1 flex flex-col justify-between gap-4">
                   <div>

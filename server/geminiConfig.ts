@@ -175,8 +175,8 @@ export function createGeminiClient(config: GeminiBackendConfig): GoogleGenAI | n
 
 /**
  * Instantiates a dedicated @google/genai client targeting `v1beta` for APIs that
- * require `v1beta` on SDK 3.x (Decisions API `ai.decisions.create` and Live API
- * `liveAi.live.connect`), while preserving strict Production Enterprise ADC isolation.
+ * require `v1beta` on SDK 3.x (Decisions API `ai.decisions.create`), while
+ * preserving strict Production Enterprise ADC isolation.
  */
 export function createGeminiV1BetaClient(config: GeminiBackendConfig): GoogleGenAI | null {
   if (!config.configured) {

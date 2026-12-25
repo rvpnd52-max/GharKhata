@@ -1,6 +1,14 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  type Firestore,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from 'firebase/firestore';
 import devFirebaseConfig from 'virtual:firebase-dev-config';
 import {
   assertFirebaseProjectMatch,
@@ -10,9 +18,45 @@ import {
 const resolvedFirebase = resolveFirebaseRuntimeConfig(import.meta.env, devFirebaseConfig);
 
 const app = initializeApp(resolvedFirebase.config);
-export const db = getFirestore(app, resolvedFirebase.databaseId);
+
+let firestoreInstance: Firestore;
+let persistenceActive = false;
+try {
+  firestoreInstance = initializeFirestore(
+    app,
+    {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    },
+    resolvedFirebase.databaseId
+  );
+  persistenceActive = true;
+} catch {
+  // Fallback when IndexedDB is unavailable (restricted/private browser modes) or already initialized.
+  firestoreInstance = getFirestore(app, resolvedFirebase.databaseId);
+}
+
+export const db = firestoreInstance;
+export const offlinePersistenceEnabled = persistenceActive;
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+/**
+ * Resolves immediately when offline with IndexedDB persistence enabled because
+ * Firestore queues mutations locally and fires local listeners right away.
+ * When online, awaits the full server acknowledgement so errors surface normally.
+ */
+export async function awaitOfflineSafe(writePromise: Promise<void>): Promise<void> {
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (offlinePersistenceEnabled && isOffline) {
+    writePromise.catch((err) => {
+      console.error('Queued offline Firestore write failed on sync:', err);
+    });
+    return;
+  }
+  await writePromise;
+}
 
 // Ensure Firebase Auth and Firestore always initialize against the exact same project.
 assertFirebaseProjectMatch(

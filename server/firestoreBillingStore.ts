@@ -24,6 +24,7 @@ export interface AsyncBillingStore {
   ): Promise<boolean>;
   saveEntitlement(record: SubscriptionEntitlementRecord): Promise<void>;
   getEntitlement(uid: string): Promise<SubscriptionEntitlementRecord | null>;
+  verifyHouseholdMembership?(uid: string, householdId: string): Promise<boolean>;
 }
 
 /**
@@ -41,7 +42,7 @@ function fromFirestoreEntitlement(
   return {
     userId: typeof data.userId === 'string' ? data.userId : uid,
     householdId: typeof data.householdId === 'string' ? data.householdId : null,
-    platform: SUPPORTED_BILLING_PLATFORM,
+    platform: data.platform === 'web_razorpay' ? 'web_razorpay' : SUPPORTED_BILLING_PLATFORM,
     productId: typeof data.productId === 'string' ? data.productId : null,
     basePlanId: typeof data.basePlanId === 'string' ? data.basePlanId : null,
     offerId: typeof data.offerId === 'string' ? data.offerId : null,
@@ -196,6 +197,15 @@ export class FirestoreAdminBillingStore implements AsyncBillingStore {
     if (!snap.exists) return null;
     return fromFirestoreEntitlement(uid, (snap.data() || {}) as Record<string, unknown>);
   }
+
+  async verifyHouseholdMembership(uid: string, householdId: string): Promise<boolean> {
+    const hRef = this.db.collection('households').doc(householdId);
+    const hSnap = await hRef.get();
+    if (!hSnap.exists) return false;
+    if (hSnap.data()?.ownerId === uid) return true;
+    const mSnap = await hRef.collection('members').doc(uid).get();
+    return mSnap.exists;
+  }
 }
 
 /**
@@ -232,5 +242,10 @@ export class EphemeralAsyncBillingStore implements AsyncBillingStore {
 
   async getEntitlement(uid: string): Promise<SubscriptionEntitlementRecord | null> {
     return this.guard.getEntitlement(uid);
+  }
+
+  async verifyHouseholdMembership(_uid: string, _householdId: string): Promise<boolean> {
+    // Ephemeral dev preview store does not connect to Firestore Admin SDK.
+    return false;
   }
 }

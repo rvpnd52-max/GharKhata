@@ -84,8 +84,9 @@ export async function executeServerAccountDeletion(params: {
   adminDb: Firestore;
   adminAuth: Auth;
   uid: string;
+  cancelActiveRazorpaySubscription?: (subscriptionId: string) => Promise<void>;
 }): Promise<AccountDeleteResult> {
-  const { adminDb, adminAuth, uid } = params;
+  const { adminDb, adminAuth, uid, cancelActiveRazorpaySubscription } = params;
 
   const refsSnap = await adminDb.collection('users').doc(uid).collection('householdRefs').get();
   const householdIds = new Set<string>(refsSnap.docs.map((d) => d.id));
@@ -173,7 +174,22 @@ export async function executeServerAccountDeletion(params: {
   const deletedPrivateEntries = await deleteCollectionInChunks(adminDb, userRef.collection('privateTransactions'));
   await deleteCollectionInChunks(adminDb, userRef.collection('householdRefs'));
   await userRef.delete().catch(() => undefined);
-  await adminDb.collection('subscriptions').doc(uid).delete().catch(() => undefined);
+  const subRef = adminDb.collection('subscriptions').doc(uid);
+  const subSnap = await subRef.get().catch(() => null);
+  if (subSnap?.exists && cancelActiveRazorpaySubscription) {
+    const subData = subSnap.data() || {};
+    const isActiveRzp =
+      subData.platform === 'web_razorpay' &&
+      typeof subData.latestOrderId === 'string' &&
+      subData.latestOrderId.startsWith('sub_') &&
+      (subData.status === 'active' || subData.status === 'grace_period' || subData.status === 'pending');
+    if (isActiveRzp) {
+      await cancelActiveRazorpaySubscription(subData.latestOrderId).catch((err) => {
+        console.warn('[Account Deletion] Failed to cancel Razorpay subscription:', err instanceof Error ? err.message : 'unknown');
+      });
+    }
+  }
+  await subRef.delete().catch(() => undefined);
 
   // Phase 5: Anonymize billing token hash locks (removes userId PII while keeping replay protection)
   const tokenLocksSnap = await adminDb.collection('billingTokens').where('userId', '==', uid).get();

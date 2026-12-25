@@ -15,7 +15,13 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { db, firebaseEnvironment, handleFirestoreError, OperationType } from '../firebase';
+import {
+  awaitOfflineSafe,
+  db,
+  firebaseEnvironment,
+  handleFirestoreError,
+  OperationType,
+} from '../firebase';
 import {
   AttendanceCode,
   BillItem,
@@ -434,7 +440,7 @@ export async function addPrivateTransaction(
     payload.receiptRef = input.receiptRef.trim().slice(0, 120);
   }
   try {
-    await setDoc(doc(db, 'users', uid, 'privateTransactions', txId), payload);
+    await awaitOfflineSafe(setDoc(doc(db, 'users', uid, 'privateTransactions', txId), payload));
     return txId;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `users/${uid}/privateTransactions/${txId}`);
@@ -470,7 +476,7 @@ export async function updatePrivateTransaction(
     updatedAt: serverTimestamp(),
   };
   try {
-    await updateDoc(doc(db, 'users', uid, 'privateTransactions', txId), payload);
+    await awaitOfflineSafe(updateDoc(doc(db, 'users', uid, 'privateTransactions', txId), payload));
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/privateTransactions/${txId}`);
   }
@@ -478,7 +484,7 @@ export async function updatePrivateTransaction(
 
 export async function deletePrivateTransaction(uid: string, txId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'users', uid, 'privateTransactions', txId));
+    await awaitOfflineSafe(deleteDoc(doc(db, 'users', uid, 'privateTransactions', txId)));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `users/${uid}/privateTransactions/${txId}`);
   }
@@ -539,7 +545,9 @@ export async function addTransaction(
     payload.receiptRef = input.receiptRef.trim().slice(0, 120);
   }
   try {
-    await setDoc(doc(db, 'households', householdId, 'transactions', txId), payload);
+    await awaitOfflineSafe(
+      setDoc(doc(db, 'households', householdId, 'transactions', txId), payload)
+    );
     return txId;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/transactions/${txId}`);
@@ -576,7 +584,9 @@ export async function updateTransaction(
     updatedAt: serverTimestamp(),
   };
   try {
-    await updateDoc(doc(db, 'households', householdId, 'transactions', txId), payload);
+    await awaitOfflineSafe(
+      updateDoc(doc(db, 'households', householdId, 'transactions', txId), payload)
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/transactions/${txId}`);
   }
@@ -584,7 +594,7 @@ export async function updateTransaction(
 
 export async function deleteTransaction(householdId: string, txId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'households', householdId, 'transactions', txId));
+    await awaitOfflineSafe(deleteDoc(doc(db, 'households', householdId, 'transactions', txId)));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/transactions/${txId}`);
   }
@@ -599,12 +609,14 @@ export async function upsertBudget(
   const catId = slugifyId(category);
   const path = `households/${householdId}/budgets/${catId}`;
   try {
-    await setDoc(doc(db, path), {
-      category: category.trim().slice(0, 40),
-      limit: sanitizeAmount(limit, 0, 100000000, 0),
-      updatedBy: uid,
-      updatedAt: serverTimestamp(),
-    });
+    await awaitOfflineSafe(
+      setDoc(doc(db, path), {
+        category: category.trim().slice(0, 40),
+        limit: sanitizeAmount(limit, 0, 100000000, 0),
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      })
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -612,7 +624,7 @@ export async function upsertBudget(
 
 export async function deleteBudget(householdId: string, categoryId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'households', householdId, 'budgets', categoryId));
+    await awaitOfflineSafe(deleteDoc(doc(db, 'households', householdId, 'budgets', categoryId)));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/budgets/${categoryId}`);
   }
@@ -625,16 +637,18 @@ export async function addGoal(
 ): Promise<void> {
   const goalId = makeDocId('goal');
   try {
-    await setDoc(doc(db, 'households', householdId, 'goals', goalId), {
-      name: input.name.trim().slice(0, 60),
-      targetAmount: sanitizeAmount(input.targetAmount, 1, 100000000),
-      savedAmount: sanitizeAmount(input.savedAmount, 0, 100000000, 0),
-      targetDate: /^\d{4}-\d{2}-\d{2}$/.test(input.targetDate) ? input.targetDate : getTodayStr(),
-      theme: input.theme,
-      createdBy: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await awaitOfflineSafe(
+      setDoc(doc(db, 'households', householdId, 'goals', goalId), {
+        name: input.name.trim().slice(0, 60),
+        targetAmount: sanitizeAmount(input.targetAmount, 1, 100000000),
+        savedAmount: sanitizeAmount(input.savedAmount, 0, 100000000, 0),
+        targetDate: /^\d{4}-\d{2}-\d{2}$/.test(input.targetDate) ? input.targetDate : getTodayStr(),
+        theme: input.theme,
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/goals/${goalId}`);
   }
@@ -646,10 +660,12 @@ export async function contributeToGoal(
   newSavedAmount: number
 ): Promise<void> {
   try {
-    await updateDoc(doc(db, 'households', householdId, 'goals', goalId), {
-      savedAmount: sanitizeAmount(newSavedAmount, 0, 100000000, 0),
-      updatedAt: serverTimestamp(),
-    });
+    await awaitOfflineSafe(
+      updateDoc(doc(db, 'households', householdId, 'goals', goalId), {
+        savedAmount: sanitizeAmount(newSavedAmount, 0, 100000000, 0),
+        updatedAt: serverTimestamp(),
+      })
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/goals/${goalId}`);
   }
@@ -657,7 +673,7 @@ export async function contributeToGoal(
 
 export async function deleteGoal(householdId: string, goalId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'households', householdId, 'goals', goalId));
+    await awaitOfflineSafe(deleteDoc(doc(db, 'households', householdId, 'goals', goalId)));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/goals/${goalId}`);
   }
@@ -682,7 +698,7 @@ export async function addStaffMember(
     payload.contactHint = input.contactHint.trim().slice(0, 40);
   }
   try {
-    await setDoc(doc(db, 'households', householdId, 'staff', staffId), payload);
+    await awaitOfflineSafe(setDoc(doc(db, 'households', householdId, 'staff', staffId), payload));
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/staff/${staffId}`);
   }
@@ -690,7 +706,7 @@ export async function addStaffMember(
 
 export async function deleteStaffMember(householdId: string, staffId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'households', householdId, 'staff', staffId));
+    await awaitOfflineSafe(deleteDoc(doc(db, 'households', householdId, 'staff', staffId)));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/staff/${staffId}`);
   }
@@ -707,14 +723,16 @@ export async function saveMusterSheet(
 ): Promise<void> {
   const path = `households/${householdId}/staff/${staffId}/muster/${monthKey}`;
   try {
-    await setDoc(doc(db, path), {
-      monthKey,
-      days,
-      paid,
-      paidAmount: sanitizeAmount(paidAmount, 0, 10000000, 0),
-      updatedBy: uid,
-      updatedAt: serverTimestamp(),
-    });
+    await awaitOfflineSafe(
+      setDoc(doc(db, path), {
+        monthKey,
+        days,
+        paid,
+        paidAmount: sanitizeAmount(paidAmount, 0, 10000000, 0),
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      })
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -742,7 +760,7 @@ export async function addBillItem(
     payload.vendor = input.vendor.trim().slice(0, 60);
   }
   try {
-    await setDoc(doc(db, 'households', householdId, 'bills', billId), payload);
+    await awaitOfflineSafe(setDoc(doc(db, 'households', householdId, 'bills', billId), payload));
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `households/${householdId}/bills/${billId}`);
   }
@@ -786,7 +804,7 @@ export async function markBillPaidAndLog(
     });
   }
   try {
-    await batch.commit();
+    await awaitOfflineSafe(batch.commit());
     return { nextDueDate, advanced };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `households/${householdId}/bills/${bill.id}`);
@@ -800,10 +818,12 @@ export async function toggleBillStatus(
   nextStatus: 'upcoming' | 'paid'
 ): Promise<void> {
   try {
-    await updateDoc(doc(db, 'households', householdId, 'bills', billId), {
-      status: nextStatus,
-      updatedAt: serverTimestamp(),
-    });
+    await awaitOfflineSafe(
+      updateDoc(doc(db, 'households', householdId, 'bills', billId), {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      })
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `households/${householdId}/bills/${billId}`);
   }
@@ -811,7 +831,7 @@ export async function toggleBillStatus(
 
 export async function deleteBillItem(householdId: string, billId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'households', householdId, 'bills', billId));
+    await awaitOfflineSafe(deleteDoc(doc(db, 'households', householdId, 'bills', billId)));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `households/${householdId}/bills/${billId}`);
   }

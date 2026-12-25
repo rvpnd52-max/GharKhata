@@ -3,6 +3,7 @@ import crypto from 'crypto';
 export const FREE_TRIAL_DAYS = 7;
 export const FREE_TRIAL_ISO_PERIOD = 'P7D';
 export const SUPPORTED_BILLING_PLATFORM = 'android_google_play' as const;
+export type BillingPlatform = 'android_google_play' | 'web_razorpay';
 
 export type PlayProductId = 'gharkhata_premium_annual' | 'gharkhata_family_pro_annual';
 export type PaidPlanId = 'premium' | 'family_pro';
@@ -18,7 +19,13 @@ export type BillingLifecycleStatus =
   | 'revoked'
   | 'unknown';
 export type RenewalStatus = 'auto_renewing' | 'non_renewing' | 'canceled' | 'paused' | 'expired' | 'pending' | 'unknown';
-export type VerificationSource = 'google_play_api_v3' | 'google_play_rtdn' | 'web_webhook' | 'none';
+export type VerificationSource =
+  | 'google_play_api_v3'
+  | 'google_play_rtdn'
+  | 'razorpay_api'
+  | 'razorpay_webhook'
+  | 'web_webhook'
+  | 'none';
 
 export const PLAY_PRODUCT_TO_PLAN: Record<PlayProductId, PaidPlanId> = {
   gharkhata_premium_annual: 'premium',
@@ -91,7 +98,7 @@ export interface EvaluatedPlayEntitlement {
 export interface SubscriptionEntitlementRecord {
   userId: string;
   householdId: string | null;
-  platform: typeof SUPPORTED_BILLING_PLATFORM;
+  platform: BillingPlatform;
   productId: string | null;
   basePlanId: string | null;
   offerId: string | null;
@@ -431,13 +438,23 @@ export function evaluatePlaySubscription(
 export function buildEntitlementRecord(params: {
   uid: string;
   householdId?: string | null;
+  platform?: BillingPlatform;
   tokenHash: string | null;
   evaluation: EvaluatedPlayEntitlement;
   source: VerificationSource;
   previous?: SubscriptionEntitlementRecord | null;
   nowMs?: number;
 }): SubscriptionEntitlementRecord {
-  const { uid, householdId = null, tokenHash, evaluation, source, previous = null, nowMs = Date.now() } = params;
+  const {
+    uid,
+    householdId = null,
+    platform = SUPPORTED_BILLING_PLATFORM,
+    tokenHash,
+    evaluation,
+    source,
+    previous = null,
+    nowMs = Date.now(),
+  } = params;
   const plan: SubscriptionEntitlementRecord['plan'] =
     evaluation.mappedPlan === 'premium' ||
     evaluation.mappedPlan === 'family_pro' ||
@@ -452,7 +469,7 @@ export function buildEntitlementRecord(params: {
   return {
     userId: uid,
     householdId: householdId && isValidFirestoreDocId(householdId) ? householdId : previous?.householdId ?? null,
-    platform: SUPPORTED_BILLING_PLATFORM,
+    platform,
     productId: evaluation.productId,
     basePlanId: evaluation.basePlanId,
     offerId: evaluation.offerId,

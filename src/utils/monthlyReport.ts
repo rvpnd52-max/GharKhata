@@ -48,7 +48,7 @@ export function buildMonthlyReportData(params: {
 }): MonthlyReportData {
   const { householdName, monthKey, currency, monthlyBudget, transactions, bills } = params;
   const entries = transactions
-    .filter((t) => t.monthKey === monthKey)
+    .filter((t) => t.monthKey === monthKey && t.visibility !== 'private')
     .sort((a, b) => b.date.localeCompare(a.date));
 
   let totalIncome = 0;

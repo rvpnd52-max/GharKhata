@@ -82,4 +82,35 @@ describe('PWA Installability & Install Button', () => {
     assert.match(btnSrc, /Samsung Internet on Android/);
     assert.match(btnSrc, /role="tablist"/);
   });
+
+  it('enables Firestore multi-tab offline persistence with safe fallback and offline-safe writes', () => {
+    const firebaseSrc = fs.readFileSync(path.join(rootDir, 'src/firebase.ts'), 'utf8');
+    const firestoreSvc = fs.readFileSync(path.join(rootDir, 'src/services/firestore.ts'), 'utf8');
+    const offlineBanner = fs.readFileSync(path.join(rootDir, 'src/components/OfflineIndicator.tsx'), 'utf8');
+
+    assert.match(firebaseSrc, /initializeFirestore\(/);
+    assert.match(firebaseSrc, /persistentLocalCache\(/);
+    assert.match(firebaseSrc, /persistentMultipleTabManager\(/);
+    assert.match(firebaseSrc, /getFirestore\(app,\s*resolvedFirebase\.databaseId\)/);
+    assert.match(firebaseSrc, /export async function awaitOfflineSafe\(/);
+    assert.match(firestoreSvc, /awaitOfflineSafe\(/);
+    assert.match(offlineBanner, /changes save locally/);
+    assert.match(offlineBanner, /Back online/);
+  });
+
+  it('caches local and Wikimedia goal images offline while preserving denylist and excluding /api/ cache', () => {
+    const viteCfg = fs.readFileSync(path.join(rootDir, 'vite.config.ts'), 'utf8');
+
+    assert.match(viteCfg, /gharkhata-images-cache/);
+    assert.match(viteCfg, /wikimedia-goal-images-cache/);
+    assert.match(viteCfg, /\^\\\/ads\\\.txt\$/);
+    assert.match(viteCfg, /\^\\\/sitemap\\\.xml\$/);
+    assert.match(viteCfg, /\^\\\/robots\\\.txt\$/);
+    assert.match(viteCfg, /\^\\\/google967fb313b7c566e2\\\.html\$/);
+    assert.match(viteCfg, /\^\\\/privacy\\\.html\$/);
+    assert.match(viteCfg, /\^\\\/terms\\\.html\$/);
+    assert.match(viteCfg, /\^\\\/delete-account\\\.html\$/);
+    assert.match(viteCfg, /\^\\\/api\\\//);
+    assert.doesNotMatch(viteCfg, /cacheName:\s*['"][^'"]*(?:api|firestore|auth)[^'"]*['"]/i);
+  });
 });

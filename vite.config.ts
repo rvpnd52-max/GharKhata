@@ -1,9 +1,58 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import {build as esbuild} from 'esbuild';
 import fs from 'fs';
+import {createRequire} from 'module';
 import path from 'path';
 import {defineConfig, loadEnv} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+
+const requireFromConfig = createRequire(import.meta.url);
+
+async function prerenderLandingHtml(appVersion: string): Promise<string> {
+  const result = await esbuild({
+    stdin: {
+      contents: `
+        import React from 'react';
+        import { renderToStaticMarkup } from 'react-dom/server';
+        import { LandingView } from './src/components/LandingView.tsx';
+
+        export function renderLanding(): string {
+          return renderToStaticMarkup(
+            React.createElement(LandingView, {
+              onSignIn: async () => {},
+              signingIn: false,
+              authError: null,
+            })
+          );
+        }
+      `,
+      resolveDir: __dirname,
+      loader: 'tsx',
+      sourcefile: 'prerender-entry.tsx',
+    },
+    bundle: true,
+    write: false,
+    format: 'cjs',
+    platform: 'node',
+    packages: 'external',
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+    },
+  });
+
+  const code = result.outputFiles[0]?.text;
+  if (!code) {
+    throw new Error('[Prerender] esbuild returned empty output for LandingView.');
+  }
+  const mod: {exports: {renderLanding?: () => string}} = {exports: {}};
+  const runner = new Function('require', 'module', 'exports', code);
+  runner(requireFromConfig, mod, mod.exports);
+  if (typeof mod.exports.renderLanding !== 'function') {
+    throw new Error('[Prerender] Missing renderLanding export.');
+  }
+  return mod.exports.renderLanding();
+}
 
 const PROD_FIREBASE_PROJECT_ID = 'gharkhata-production-f8d3b';
 const PROD_FIRESTORE_DATABASE_ID = '(default)';
@@ -107,9 +156,27 @@ export default defineConfig(({mode}) => {
       },
       react(),
       tailwindcss(),
+      {
+        name: 'prerender-homepage',
+        apply: 'build',
+        transformIndexHtml: {
+          order: 'pre',
+          async handler(html: string): Promise<string> {
+            const target = '<div id="root"></div>';
+            if (!html.includes(target)) {
+              throw new Error('[Prerender] Could not find empty <div id="root"></div> placeholder in index.html.');
+            }
+            const markup = await prerenderLandingHtml(appVersion);
+            if (!markup.includes('<h1') || !markup.includes('GharKhata')) {
+              throw new Error('[Prerender] Prerendered homepage markup is missing expected heading/content.');
+            }
+            return html.replace(target, `<div id="root">${markup}</div>`);
+          },
+        },
+      },
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg', 'offline.html', 'privacy.html', 'terms.html', 'delete-account.html'],
+        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg', 'offline.html', 'privacy.html', 'terms.html', 'delete-account.html', 'google967fb313b7c566e2.html', 'ads.txt', 'sitemap.xml', 'robots.txt'],
         manifest: {
           id: '/',
           name: 'GharKhata',
@@ -155,6 +222,10 @@ export default defineConfig(({mode}) => {
             /^\/privacy\.html$/,
             /^\/terms\.html$/,
             /^\/delete-account\.html$/,
+            /^\/google967fb313b7c566e2\.html$/,
+            /^\/ads\.txt$/,
+            /^\/sitemap\.xml$/,
+            /^\/robots\.txt$/,
           ],
           runtimeCaching: [
             {
@@ -179,6 +250,34 @@ export default defineConfig(({mode}) => {
                 expiration: {
                   maxEntries: 10,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/src\/assets\/images\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'gharkhata-images-cache',
+                expiration: {
+                  maxEntries: 25,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/(thumb|upload)\.wikimedia\.org\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'wikimedia-goal-images-cache',
+                expiration: {
+                  maxEntries: 40,
+                  maxAgeSeconds: 60 * 60 * 24 * 14,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

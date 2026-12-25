@@ -1,0 +1,26 @@
+# =============================================================================
+# GharKhata — Android Native AdMob Configuration Template (PREPARATION ONLY)
+# =============================================================================
+# Copy this file into your separate Android native project (for example,
+# `android/admob.properties`, git-ignored if needed) when integrating the
+# Google Mobile Ads SDK natively.
+#
+# IMPORTANT:
+# - Do NOT prefix ADMOB_APP_ID with VITE_ and do NOT import it into the
+#   React / Vite PWA runtime.
+# - Do NOT load the Google Mobile Ads SDK in browser/PWA code.
+# - Replace the placeholder below with your real AdMob App ID only inside
+#   the Android native project build configuration.
+# - Keep real secrets/credentials out of version control.
+# =============================================================================
+
+# Format: ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY
+ADMOB_APP_ID=ca-app-pub-2114551388816329~3587851519
+
+# Optional future native Android usage example (Gradle Kotlin DSL):
+#   manifestPlaceholders["ADMOB_APP_ID"] = admobProps.getProperty("ADMOB_APP_ID", "")
+#
+# Optional future AndroidManifest.xml usage example (native Android only):
+#   <meta-data
+#       android:name="com.google.android.gms.ads.APPLICATION_ID"
+#       android:value="${ADMOB_APP_ID}" />

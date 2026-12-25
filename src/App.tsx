@@ -19,7 +19,6 @@ import {
   BarChart3,
   CalendarCheck,
   Home,
-  Languages,
   LayoutDashboard,
   List,
   Lock,
@@ -107,7 +106,6 @@ import { GoalsView } from './components/GoalsView';
 import { StaffMusterView } from './components/StaffMusterView';
 import { BillsWarrantiesView } from './components/BillsWarrantiesView';
 import { FamilyView } from './components/FamilyView';
-import { LiveTranslateView } from './components/LiveTranslateView';
 import { TransactionModal } from './components/TransactionModal';
 import { IOSInstallHintBanner, PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -115,6 +113,7 @@ import { TrialExpiryBanner, TrialStatusBadge } from './components/BillingBanner'
 import { UpgradeModal } from './components/UpgradeModal';
 import { MonthlyReportModal } from './components/MonthlyReportModal';
 import { SoftLockBanner } from './components/SoftLockBanner';
+import { AdSenseBanner } from './components/AdSenseBanner';
 
 const NAV_ITEMS: { id: AppView; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'overview', icon: LayoutDashboard },
@@ -123,7 +122,6 @@ const NAV_ITEMS: { id: AppView; icon: React.ComponentType<{ className?: string }
   { id: 'goals', icon: PiggyBank },
   { id: 'staff', icon: CalendarCheck },
   { id: 'bills', icon: Receipt },
-  { id: 'translate', icon: Languages },
   { id: 'family', icon: Users },
 ];
 
@@ -610,7 +608,12 @@ export default function App() {
   }
 
   if (!user) {
-    return <LandingView onSignIn={handleSignIn} signingIn={signingIn} authError={authError} />;
+    return (
+      <>
+        <LandingView onSignIn={handleSignIn} signingIn={signingIn} authError={authError} />
+        <OfflineIndicator />
+      </>
+    );
   }
 
   if (loadingHomes) {
@@ -1252,8 +1255,6 @@ export default function App() {
             </>
           )}
 
-          {view === 'translate' && <LiveTranslateView />}
-
           {view === 'family' && (
             <FamilyView
               household={household}
@@ -1334,6 +1335,8 @@ export default function App() {
           )}
         </main>
 
+        <AdSenseBanner />
+
         <footer className="w-full max-w-[1220px] mx-auto px-4 md:px-8 pt-4 pb-24 lg:pb-6 lg:pr-48 border-t border-[#E4EBE7] dark:border-[#232D3B] flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-[#64748B] dark:text-[#94A3B8]">
           <span>GharKhata · Shared Family Expense Tracker</span>
           <span className="tabular-nums">{formatAppVersionLabel()}</span>
@@ -1411,7 +1414,7 @@ export default function App() {
         monthKey={monthKey}
         currency={currency}
         monthlyBudget={household.monthlyBudget}
-        transactions={allTransactions}
+        transactions={transactions}
         bills={bills}
         onNotify={showToast}
       />

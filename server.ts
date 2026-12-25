@@ -46,7 +46,19 @@ import {
   resolveGeminiBackendConfig,
 } from './server/geminiConfig.ts';
 import { evaluateExpenseDecision } from './server/decisionService.ts';
-import { attachLiveTranslateWebSocket } from './server/liveTranslate.ts';
+import {
+  cancelRazorpaySubscriptionApi,
+  computeRazorpayTrialStartAtSec,
+  createRazorpaySubscriptionApi,
+  createRazorpayWebhookHandler,
+  evaluateRazorpaySubscription,
+  fetchRazorpaySubscriptionApi,
+  isValidRazorpayId,
+  makeRazorpayTokenHash,
+  RAZORPAY_BILLING_PLATFORM,
+  resolveRazorpayConfig,
+  verifyRazorpayPaymentSignature,
+} from './server/razorpayBilling.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -100,6 +112,18 @@ function getActiveBillingStore(): AsyncBillingStore | null {
   return devBillingStore;
 }
 
+function getRazorpayConfig() {
+  return resolveRazorpayConfig({
+    enabled: process.env.RAZORPAY_ENABLED,
+    keyId: process.env.RAZORPAY_KEY_ID,
+    keySecret: process.env.RAZORPAY_KEY_SECRET,
+    webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET,
+    premiumPlanId: process.env.RAZORPAY_PLAN_ID_PREMIUM_ANNUAL,
+    familyProPlanId: process.env.RAZORPAY_PLAN_ID_FAMILY_PRO_ANNUAL,
+    trialDays: process.env.RAZORPAY_TRIAL_DAYS,
+  });
+}
+
 const aiLimiter = createRateLimiter({
   name: 'ai',
   windowMs: 15 * 60 * 1000,
@@ -146,7 +170,6 @@ if (geminiConfig.warning) {
 }
 const ai = createGeminiClient(geminiConfig);
 const decisionsAi = createGeminiV1BetaClient(geminiConfig);
-const liveAi = createGeminiV1BetaClient(geminiConfig);
 
 const PREMIUM_INR_YEARLY = Math.max(99, Number(process.env.PRICE_PREMIUM_INR_YEARLY || 499));
 const FAMILY_PRO_INR_YEARLY = Math.max(99, Number(process.env.PRICE_FAMILY_PRO_INR_YEARLY || 799));
@@ -250,6 +273,16 @@ app.use('/api', (_req, res, next) => {
   res.setHeader('Expires', '0');
   next();
 });
+// Raw-body Razorpay webhook MUST be mounted BEFORE global express.json() so HMAC-SHA256
+// verifies against the exact unparsed bytes from Razorpay.
+app.post(
+  '/api/billing/razorpay/webhook',
+  express.raw({ type: 'application/json', limit: '256kb' }),
+  createRazorpayWebhookHandler({
+    getConfig: getRazorpayConfig,
+    getStore: getActiveBillingStore,
+  })
+);
 app.use('/api/ai/scan-receipt', express.json({ limit: '6mb' }));
 app.use(express.json({ limit: '512kb' }));
 
@@ -486,10 +519,21 @@ app.post('/api/account/delete', requireFirebaseAuth, accountDeleteLimiter, async
       }
     }
 
+    const rzpCfg = getRazorpayConfig();
     const result = await executeServerAccountDeletion({
       adminDb: adminServices.db,
       adminAuth: adminServices.auth,
       uid,
+      cancelActiveRazorpaySubscription: rzpCfg.configured
+        ? async (subscriptionId: string) => {
+            await cancelRazorpaySubscriptionApi({
+              keyId: rzpCfg.keyId,
+              keySecret: rzpCfg.keySecret,
+              subscriptionId,
+              cancelAtCycleEnd: false,
+            });
+          }
+        : undefined,
     });
     if (!result.ok) {
       res.status(result.httpStatus).json({
@@ -523,6 +567,7 @@ app.get('/api/billing/plans', plansLimiter, (_req: Request, res: Response) => {
     pkg && isValidAndroidPackageName(pkg) && process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON
   );
   const store = getActiveBillingStore();
+  const rzpCfg = getRazorpayConfig();
   res.json({
     platform: SUPPORTED_BILLING_PLATFORM,
     trialDays: FREE_TRIAL_DAYS,
@@ -533,7 +578,9 @@ app.get('/api/billing/plans', plansLimiter, (_req: Request, res: Response) => {
     playConsoleTrialConfigured: false,
     googlePlayPackageName: playConfigured ? pkg : null,
     googlePlayConfigured: playConfigured,
-    webCheckoutConfigured: false,
+    razorpayEnabled: rzpCfg.enabled,
+    razorpayConfigured: rzpCfg.configured,
+    webCheckoutConfigured: rzpCfg.configured,
     durableEntitlementStore: Boolean(store?.durable),
     entitlementStoreMode: store?.mode ?? 'unavailable',
     plans: [PLAN_CATALOG.free, PLAN_CATALOG.premium, PLAN_CATALOG.family_pro],
@@ -653,6 +700,18 @@ app.post('/api/billing/verify-play-purchase', requireFirebaseAuth, billingVerify
         error: 'Durable production entitlement store is unavailable. No entitlement was granted.',
       });
       return;
+    }
+
+    if (householdId && store.durable && typeof store.verifyHouseholdMembership === 'function') {
+      const isMember = await store.verifyHouseholdMembership(uid, householdId);
+      if (!isMember) {
+        res.status(403).json({
+          verified: false,
+          errorCode: 'HOUSEHOLD_ACCESS_DENIED',
+          error: 'You do not have access to the specified household.',
+        });
+        return;
+      }
     }
 
     const expectedPackage = (process.env.GOOGLE_PLAY_PACKAGE_NAME || '').trim();
@@ -985,7 +1044,347 @@ app.post('/api/billing/create-checkout', requireFirebaseAuth, billingVerifyLimit
   }
 });
 
-// Web payment webhook is unconditionally disabled (Android Google Play Billing is the only supported payment method)
+// ------------------------------------------------------------------
+// Razorpay Subscriptions (PWA Web Billing) — strictly fail-closed until configured
+// Preserves all Google Play Billing endpoints and legacy /api/billing/webhook behavior.
+// ------------------------------------------------------------------
+app.post('/api/billing/razorpay/create-subscription', requireFirebaseAuth, billingVerifyLimiter, async (req: AuthedRequest, res: Response) => {
+  try {
+    const uid = req.authUid || '';
+    if (!uid || !isValidFirestoreDocId(uid)) {
+      res.status(401).json({ error: 'Valid signed-in user required.' });
+      return;
+    }
+
+    const rzpCfg = getRazorpayConfig();
+    if (!rzpCfg.configured) {
+      res.status(503).json({
+        configured: false,
+        errorCode: 'RAZORPAY_NOT_CONFIGURED',
+        error: rzpCfg.reason || 'Razorpay web billing is not configured on this server.',
+      });
+      return;
+    }
+
+    const store = getActiveBillingStore();
+    if (!store) {
+      res.status(503).json({
+        configured: false,
+        errorCode: 'BILLING_STORE_UNAVAILABLE',
+        error: 'Durable production entitlement store is unavailable.',
+      });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const rawPlanId = typeof body.planId === 'string' ? body.planId.trim() : '';
+    const planKey: 'premium' | 'family_pro' | null =
+      rawPlanId === 'premium' || rawPlanId === 'family_pro' ? rawPlanId : null;
+    if (!planKey) {
+      res.status(400).json({ error: 'Unsupported subscription plan selected.' });
+      return;
+    }
+
+    const householdId = typeof body.householdId === 'string' && body.householdId.trim()
+      ? body.householdId.trim()
+      : null;
+    if (householdId) {
+      if (!isValidFirestoreDocId(householdId)) {
+        res.status(400).json({ error: 'Invalid householdId format.' });
+        return;
+      }
+      if (store.durable && typeof store.verifyHouseholdMembership === 'function') {
+        const isMember = await store.verifyHouseholdMembership(uid, householdId);
+        if (!isMember) {
+          res.status(403).json({
+            errorCode: 'HOUSEHOLD_ACCESS_DENIED',
+            error: 'You do not have access to the specified household.',
+          });
+          return;
+        }
+      }
+    }
+
+    const previous = await store.getEntitlement(uid);
+    const trialEligible = isUserEligibleForFreeTrial(previous);
+    const startAtSec = computeRazorpayTrialStartAtSec({
+      nowSec: Math.floor(Date.now() / 1000),
+      trialDays: rzpCfg.trialDays,
+      trialEligible,
+    });
+
+    const notes: Record<string, string> = {
+      userId: uid,
+      planTier: planKey,
+      trialApplied: startAtSec ? 'true' : 'false',
+    };
+    if (householdId) {
+      notes.householdId = householdId;
+    }
+
+    const sub = await createRazorpaySubscriptionApi({
+      keyId: rzpCfg.keyId,
+      keySecret: rzpCfg.keySecret,
+      planId: rzpCfg.planIds[planKey],
+      totalCount: 10,
+      startAtSec,
+      notes,
+    });
+
+    // Bind subscription ID hash atomically to caller UID immediately to prevent cross-account hijacking
+    await store.claimOrVerifyToken(makeRazorpayTokenHash(sub.id), uid, PLAN_CATALOG[planKey].productId);
+
+    res.json({
+      configured: true,
+      keyId: rzpCfg.keyId,
+      subscriptionId: sub.id,
+      planId: planKey,
+      trialApplied: Boolean(startAtSec),
+      trialDays: startAtSec ? rzpCfg.trialDays : 0,
+      shortUrl: sub.short_url || null,
+      status: sub.status,
+    });
+  } catch (err) {
+    console.error('Razorpay create-subscription error:', err instanceof Error ? err.message : 'unknown');
+    res.status(502).json({ error: 'Could not create subscription right now. Please try again.' });
+  }
+});
+
+app.post('/api/billing/razorpay/verify', requireFirebaseAuth, billingVerifyLimiter, async (req: AuthedRequest, res: Response) => {
+  try {
+    const uid = req.authUid || '';
+    if (!uid || !isValidFirestoreDocId(uid)) {
+      res.status(401).json({ verified: false, error: 'Valid signed-in user required.' });
+      return;
+    }
+
+    const rzpCfg = getRazorpayConfig();
+    if (!rzpCfg.configured) {
+      res.status(503).json({
+        verified: false,
+        configured: false,
+        errorCode: 'RAZORPAY_NOT_CONFIGURED',
+        error: rzpCfg.reason || 'Razorpay web billing is not configured on this server.',
+      });
+      return;
+    }
+
+    const store = getActiveBillingStore();
+    if (!store) {
+      res.status(503).json({
+        verified: false,
+        errorCode: 'BILLING_STORE_UNAVAILABLE',
+        error: 'Durable production entitlement store is unavailable.',
+      });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const paymentId = typeof body.razorpay_payment_id === 'string' ? body.razorpay_payment_id.trim() : '';
+    const subscriptionId = typeof body.razorpay_subscription_id === 'string' ? body.razorpay_subscription_id.trim() : '';
+    const signature = typeof body.razorpay_signature === 'string' ? body.razorpay_signature.trim() : '';
+    const householdId = typeof body.householdId === 'string' && body.householdId.trim()
+      ? body.householdId.trim()
+      : null;
+
+    if (!isValidRazorpayId(paymentId, 'pay_') || !isValidRazorpayId(subscriptionId, 'sub_') || !signature) {
+      res.status(400).json({ verified: false, errorCode: 'INVALID_PAYMENT_PARAMS', error: 'Invalid Razorpay verification fields.' });
+      return;
+    }
+
+    if (householdId) {
+      if (!isValidFirestoreDocId(householdId)) {
+        res.status(400).json({ verified: false, error: 'Invalid householdId format.' });
+        return;
+      }
+      if (store.durable && typeof store.verifyHouseholdMembership === 'function') {
+        const isMember = await store.verifyHouseholdMembership(uid, householdId);
+        if (!isMember) {
+          res.status(403).json({ verified: false, errorCode: 'HOUSEHOLD_ACCESS_DENIED', error: 'You do not have access to the specified household.' });
+          return;
+        }
+      }
+    }
+
+    if (!verifyRazorpayPaymentSignature({ paymentId, subscriptionId, signature, keySecret: rzpCfg.keySecret })) {
+      res.status(401).json({ verified: false, errorCode: 'INVALID_SIGNATURE', error: 'Payment signature verification failed.' });
+      return;
+    }
+
+    const tokenHash = makeRazorpayTokenHash(subscriptionId);
+    const existingOwner = await store.getTokenOwner(tokenHash);
+    if (existingOwner && existingOwner !== uid) {
+      res.status(409).json({
+        verified: false,
+        errorCode: 'TOKEN_ALREADY_CLAIMED',
+        error: 'This subscription is already linked to another account.',
+      });
+      return;
+    }
+
+    const authoritative = await fetchRazorpaySubscriptionApi({
+      keyId: rzpCfg.keyId,
+      keySecret: rzpCfg.keySecret,
+      subscriptionId,
+    });
+
+    const nowMs = Date.now();
+    const previous = await store.getEntitlement(uid);
+    const evaluation = evaluateRazorpaySubscription({
+      subscription: authoritative,
+      planIds: rzpCfg.planIds,
+      callerUid: uid,
+      isTestKey: rzpCfg.keyId.startsWith('rzp_test_'),
+      nowMs,
+    });
+
+    if (evaluation.ok && evaluation.isTrial && previous?.hasUsedFreeTrial && previous.purchaseTokenHash !== tokenHash) {
+      res.status(409).json({
+        verified: false,
+        errorCode: 'TRIAL_ALREADY_USED',
+        trialEligible: false,
+        error: 'This account has already used its 7-day free trial.',
+      });
+      return;
+    }
+
+    if (!evaluation.ok) {
+      res.status(evaluation.httpStatus).json({
+        verified: false,
+        errorCode: evaluation.errorCode,
+        status: evaluation.status,
+        subscriptionState: evaluation.subscriptionState,
+        error: evaluation.error,
+      });
+      return;
+    }
+
+    const claim = await store.claimOrVerifyToken(tokenHash, uid, evaluation.productId);
+    if (!claim.allowed) {
+      res.status(409).json({
+        verified: false,
+        errorCode: 'TOKEN_ALREADY_CLAIMED',
+        error: 'This subscription is already linked to another account.',
+      });
+      return;
+    }
+
+    const record = buildEntitlementRecord({
+      uid,
+      householdId,
+      platform: RAZORPAY_BILLING_PLATFORM,
+      tokenHash,
+      evaluation,
+      source: 'razorpay_api',
+      previous,
+      nowMs,
+    });
+    await store.saveEntitlement(record);
+
+    res.json({
+      verified: true,
+      platform: record.platform,
+      status: record.status,
+      mappedPlan: record.plan,
+      isTrial: record.isTrial,
+      hasUsedFreeTrial: record.hasUsedFreeTrial,
+      expiryTimeMs: record.expiryTimeMs,
+      renewalStatus: record.renewalStatus,
+      autoRenewEnabled: record.autoRenewEnabled,
+      latestOrderId: record.latestOrderId,
+      entitlementPersisted: store.durable,
+      entitlementStoreMode: store.mode,
+    });
+  } catch (err) {
+    console.error('Razorpay verify error:', err instanceof Error ? err.message : 'unknown');
+    res.status(502).json({ verified: false, error: 'Could not verify subscription with Razorpay right now.' });
+  }
+});
+
+app.post('/api/billing/razorpay/cancel', requireFirebaseAuth, billingVerifyLimiter, async (req: AuthedRequest, res: Response) => {
+  try {
+    const uid = req.authUid || '';
+    if (!uid || !isValidFirestoreDocId(uid)) {
+      res.status(401).json({ canceled: false, error: 'Valid signed-in user required.' });
+      return;
+    }
+
+    const rzpCfg = getRazorpayConfig();
+    if (!rzpCfg.configured) {
+      res.status(503).json({
+        canceled: false,
+        configured: false,
+        errorCode: 'RAZORPAY_NOT_CONFIGURED',
+        error: rzpCfg.reason || 'Razorpay web billing is not configured on this server.',
+      });
+      return;
+    }
+
+    const store = getActiveBillingStore();
+    if (!store) {
+      res.status(503).json({
+        canceled: false,
+        errorCode: 'BILLING_STORE_UNAVAILABLE',
+        error: 'Durable production entitlement store is unavailable.',
+      });
+      return;
+    }
+
+    const previous = await store.getEntitlement(uid);
+    if (!previous || previous.platform !== RAZORPAY_BILLING_PLATFORM || !isValidRazorpayId(previous.latestOrderId, 'sub_')) {
+      res.status(404).json({
+        canceled: false,
+        errorCode: 'NO_ACTIVE_RAZORPAY_SUBSCRIPTION',
+        error: 'No active Razorpay subscription was found for this account.',
+      });
+      return;
+    }
+
+    const cancelAtCycleEnd = req.body?.cancelAtCycleEnd !== false;
+    const updated = await cancelRazorpaySubscriptionApi({
+      keyId: rzpCfg.keyId,
+      keySecret: rzpCfg.keySecret,
+      subscriptionId: previous.latestOrderId,
+      cancelAtCycleEnd,
+    });
+
+    const nowMs = Date.now();
+    const evaluation = evaluateRazorpaySubscription({
+      subscription: updated,
+      planIds: rzpCfg.planIds,
+      callerUid: uid,
+      isTestKey: rzpCfg.keyId.startsWith('rzp_test_'),
+      nowMs,
+    });
+    const record = buildEntitlementRecord({
+      uid,
+      householdId: previous.householdId,
+      platform: RAZORPAY_BILLING_PLATFORM,
+      tokenHash: previous.purchaseTokenHash,
+      evaluation,
+      source: 'razorpay_api',
+      previous,
+      nowMs,
+    });
+    await store.saveEntitlement(record);
+
+    res.json({
+      canceled: true,
+      platform: record.platform,
+      status: record.status,
+      mappedPlan: record.plan,
+      expiryTimeMs: record.expiryTimeMs,
+      renewalStatus: record.renewalStatus,
+      autoRenewEnabled: record.autoRenewEnabled,
+      entitlementPersisted: store.durable,
+    });
+  } catch (err) {
+    console.error('Razorpay cancel error:', err instanceof Error ? err.message : 'unknown');
+    res.status(502).json({ canceled: false, error: 'Could not cancel subscription right now.' });
+  }
+});
+
+// Web payment webhook (legacy path) stays unconditionally disabled for backwards compatibility
 app.post('/api/billing/webhook', createDisabledWebWebhookHandler());
 
 async function startServer() {
@@ -1051,27 +1450,6 @@ async function startServer() {
     console.log(`GharKhata server running on http://0.0.0.0:${PORT}`);
   });
 
-  const liveWss = attachLiveTranslateWebSocket(server, {
-    getLiveClient: () => liveAi,
-    isConfigured: () => geminiConfig.configured,
-    verifyToken: async (token: string) => {
-      if (!firebaseProjectId) {
-        throw new Error('Firebase project ID missing');
-      }
-      if (isProdFirebaseBackend) {
-        if (!adminServices.enabled || !adminServices.auth) {
-          throw new Error('Firebase Admin Auth unavailable');
-        }
-        const decoded = await adminServices.auth.verifyIdToken(token);
-        if (!decoded || typeof decoded.uid !== 'string' || !decoded.uid.trim()) {
-          throw new Error('Invalid UID');
-        }
-        return;
-      }
-      await verifyFirebaseIdToken(token, firebaseProjectId);
-    },
-  });
-
   let shuttingDown = false;
   const shutdown = (signal: string) => {
     if (shuttingDown) return;
@@ -1082,14 +1460,6 @@ async function startServer() {
       process.exit(1);
     }, 9000);
     forceTimer.unref();
-    for (const client of liveWss.clients) {
-      try {
-        client.close(1001, 'Server shutting down');
-      } catch {
-        // ignore close failure during shutdown
-      }
-    }
-    liveWss.close();
     server.close((err) => {
       clearTimeout(forceTimer);
       if (err) {
